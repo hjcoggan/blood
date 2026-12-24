@@ -294,11 +294,11 @@ pub fn v_settle_args(env: Env, mut s: State, args: Vec<CArg>) fails { blood.Unsu
         let span = s.b.span
         s.b.at = Option.Some(entry)
         let since = if i + 1 < args.len() { CMark { block: args[i + 1].block, op: args[i + 1].mark } } else { v_mark(s) }
-        // A buffer element lend can trap on bounds even if the next operand writes nothing.
-        // Form it here so a later call or early exit cannot run ahead of that check.
+        // A buffer element lend or any indexed read can trap on bounds even if the next operand
+        // writes nothing. Form it here so a later call or early exit cannot run ahead of that check.
         let value = args[i].value
         let indexed_lend = i + 1 < args.len() && v_is_lend(env, s, value) && !v_local_root(s, value)
-        if indexed_lend || v_lazy_hit(s, value, since) { let _ = v_value(env, mut s, value)? }
+        if indexed_lend || v_lazy_indexed(s, value) || v_lazy_hit(s, value, since) { let _ = v_value(env, mut s, value)? }
         if !s.b.is_dead() { s.b.end(blood.cfg.Term.Goto { to: cont })? }
         s.b.at = saved
         s.b.span = span

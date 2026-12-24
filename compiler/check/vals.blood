@@ -299,6 +299,30 @@ pub fn v_lazy_hit(s: State, n: u32, since: CMark) -> bool {
     for root in v_lazy_roots(s, n) { if v_code_mutates(s, since, root) { break true } } else { false }
 }
 
+/// Whether lazy value `n` reads through an index or buffer get, which may trap on bounds when
+/// formed. A later operand that exits early must not run ahead of that check.
+pub fn v_lazy_indexed(s: State, n: u32) -> bool {
+    loop (cur: u32 = n, steps: u64 = 0) {
+        if steps >= s.vals.len() { break false }
+        match s.vals[cur.to_u64()].shape {
+            VShape.Place { path, .. } => {
+                let hit = false
+                for st in path { if st is VStep.Index { hit = true; break } }
+                hit
+            }
+            VShape.Project { base, path } => {
+                let hit = false
+                for st in path { if st is VStep.Index { hit = true; break } }
+                if hit { break true }
+                continue(base, steps + 1)
+            }
+            VShape.Use { place, .. } => continue(place, steps + 1),
+            VShape.Get => break true,
+            _ => break false,
+        }
+    }
+}
+
 /// Forms each index along lazy value `n`'s chain into a temp now, so code checked after it (an
 /// assignment's right side) cannot change the element it names.
 pub fn v_settle_indexes(env: Env, mut s: State, n: u32) fails { blood.Unsupported } {

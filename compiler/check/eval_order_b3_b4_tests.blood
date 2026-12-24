@@ -282,6 +282,27 @@ test "B4 e2e: overflowing compound untyped LHS traps before a failing RHS" {
     assert check_k2_run([], ok_src, "eo.entry", 200000)? == 7u64
 }
 
+test "B4: indexed operand traps before a later failing operand" {
+    let hdr = "namespace eo;\nstruct E {}\nfn boom() -> u64 fails { E } { fail E {} }\n"
+    for src in [
+        "${hdr}fn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 5u64; v[i] + boom()? } catch { E {} => 99u64 } }\n",
+        "${hdr}fn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 5u64; if v[i] < boom()? { 1u64 } else { 2u64 } } catch { E {} => 99u64 } }\n",
+        "${hdr}struct P { a: u64, b: u64 }\nfn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 5u64; let _ = P { a: v[i], b: boom()? }; 1u64 } catch { E {} => 99u64 } }\n",
+        "${hdr}fn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 5u64; let _ = (v[i], boom()?); 1u64 } catch { E {} => 99u64 } }\n",
+    ] {
+        let trapped = try { let _ = check_k2_run([], src, "eo.entry", 200000)?; false } catch {
+            blood.eval.Trap { kind, .. } => kind is compiler.BirTrapKind.BoundsCheck
+            _ => ?
+        }
+        assert trapped
+    }
+    // An earlier failure still wins, and an in-bounds read does not trap.
+    let fail_first = "${hdr}fn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 5u64; boom()? + v[i] } catch { E {} => 99u64 } }\n"
+    assert check_k2_run([], fail_first, "eo.entry", 200000)? == 99u64
+    let in_bounds = "${hdr}fn entry() -> u64 { try { let v: [u64; 2] = [1u64, 2u64]; let i: u64 = 0u64; v[i] + boom()? } catch { E {} => 99u64 } }\n"
+    assert check_k2_run([], in_bounds, "eo.entry", 200000)? == 99u64
+}
+
 test "B3: v_settle_indexes settles nested quiet indexes left-to-right across Project, Place, and Get" {
     let proj_src = """
 fn make() -> [[[u64; 2]; 2]; 2] { [[[1u64, 2u64], [3u64, 4u64]], [[5u64, 6u64], [7u64, 8u64]]] }
