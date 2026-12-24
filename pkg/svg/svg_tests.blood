@@ -1390,3 +1390,24 @@ test "svg combined hidden use with href precedence and entity-separated polygon 
     // Right 4x4: display="none" suppresses the entire <use> subtree unconditionally.
     assert px_at(pic, 6, 2) == 0u32
 }
+
+test "svg stop-color currentColor uses the color property at the stop" {
+    let cc = "<stop stop-color=\"currentColor\"/>"
+    let green: [str; 8] = [
+        "<g color=\"#00ff00\"><linearGradient id=\"g\">$cc</linearGradient></g>",
+        "<g style=\"color:#00ff00\"><defs><linearGradient id=\"g\">$cc</linearGradient></defs></g>",
+        "<linearGradient id=\"g\" color=\"#00ff00\">$cc</linearGradient>",
+        "<linearGradient id=\"g\"><stop stop-color=\"currentColor\" color=\"#00ff00\"/></linearGradient>",
+        "<linearGradient id=\"g\"><stop style=\"stop-color:CURRENTCOLOR;color:#00ff00\"/></linearGradient>",
+        "<g color=\"#00ff00\"><g color=\"#ff0000\"/><g color=\"#ff0000\"><g/></g><linearGradient id=\"g\">$cc</linearGradient></g>",
+        "<g color=\"#00ff00\"><linearGradient id=\"h\">$cc</linearGradient></g><linearGradient id=\"g\" color=\"#ff0000\" href=\"#h\"/>",
+        "<g color=\"#00ff00\"><linearGradient id=\"g\" color=\"inherit\">$cc</linearGradient></g>",
+    ]
+    for defs in green {
+        // The `color` of the painted element is not the one that counts.
+        let doc = "<svg width=\"1\" height=\"1\" color=\"#0000ff\">$defs<rect color=\"#ff0000\" width=\"1\" height=\"1\" fill=\"url(#g)\"/></svg>"
+        assert px_at(render_svg_test(doc, 0, 0, 0)?, 0, 0) == 0xFF00_FF00u32
+    }
+    let root = "<svg width=\"1\" height=\"1\" color=\"#00ff00\"><linearGradient id=\"g\">$cc</linearGradient><rect width=\"1\" height=\"1\" fill=\"url(#g)\"/></svg>"
+    assert px_at(render_svg_test(root, 0, 0, 0)?, 0, 0) == 0xFF00_FF00u32
+}
