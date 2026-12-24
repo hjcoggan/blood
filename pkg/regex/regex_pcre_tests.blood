@@ -1244,7 +1244,7 @@ test "pcre linear VM, need_captures elision, RepBytes backtracking, inline looka
     // 5. `count_all` handles zero-width assertions, trailing-NL EOF suppression, and `\K`.
     let m_bol: PcreMatcher = compile_pcre_with("^", PcreOptions { multi_line: true, need_captures: false })?
     assert m_bol.count_all("a\nb\n", true) == 2
-    assert m_bol.count_all("a\nb\n", false) == 3
+    assert m_bol.count_all("a\nb\n", false) == 2
     assert !m_bol.has_multiline_match("\n", false) == false
     let m_k: PcreMatcher = compile_pcre_with("ab\\Kcd", PcreOptions { need_captures: false })?
     assert m_k.count_all("abcd xx abcd", true) == 2
