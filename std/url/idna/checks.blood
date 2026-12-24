@@ -1,0 +1,91 @@
+/// UTS #46 CheckJoiners (RFC 5892 Appendix A.1 and A.2) and CheckBidi (RFC 5893 section 2).
+namespace std
+
+// Bidi_Class sets, as bits of the codes in IDNA_BIDI.
+priv const IDNA_BIDI_L: u32 = 1
+priv const IDNA_BIDI_R_AL: u32 = 2
+priv const IDNA_BIDI_AN: u32 = 4
+priv const IDNA_BIDI_EN: u32 = 8
+priv const IDNA_BIDI_NSM: u32 = 16
+priv const IDNA_BIDI_OTHER: u32 = 64
+
+/// The Bidi rule covers every label once one label has a right-to-left scalar,
+/// so remember the first broken label until the whole domain is known.
+@derive(Copy)
+priv struct IdnaBidi {
+    priv label: u64
+    priv has_rtl: bool = false
+    priv broken: Option<u64> = .None
+}
+
+priv fn idna_bidi_bit(cp: u32) -> u32 {
+    if cp < 128 && std.text.ascii_lower(cp.to_u8()) >= 'a' && std.text.ascii_lower(cp.to_u8()) <= 'z' { return IDNA_BIDI_L }
+    let (code, _) = idna_lookup(IDNA_BIDI, IDNA_BIDI_INDEX, cp.to_u64())
+    if code == std.u64.MAX { IDNA_BIDI_L } else { 1 << (code.to_u32() - 32) }
+}
+
+/// Records whether the nonempty U-label `bs` has a right-to-left scalar and keeps the Bidi rule.
+priv fn idna_check_bidi(bs: [u8], mut bidi: IdnaBidi) {
+    let first: u32 = 0
+    let last: u32 = 0
+    let seen: u32 = 0
+    let pos: u64 = 0
+    while pos < bs.len() {
+        let (cp, width) = if bs[pos] < 128 { (bs[pos].to_u32(), 1u64) } else { url_utf8_at(bs, pos, bs.len()) }
+        pos += width
+        let bit = idna_bidi_bit(cp)
+        if first == 0 { first = bit }
+        if bit != IDNA_BIDI_NSM { last = bit }
+        seen |= bit
+    }
+    if seen & (IDNA_BIDI_R_AL | IDNA_BIDI_AN) != 0 { bidi.has_rtl = true }
+    let keeps = if first == IDNA_BIDI_R_AL {
+        seen & (IDNA_BIDI_L | IDNA_BIDI_OTHER) == 0
+            && last & (IDNA_BIDI_R_AL | IDNA_BIDI_EN | IDNA_BIDI_AN) != 0
+            && seen & (IDNA_BIDI_EN | IDNA_BIDI_AN) != IDNA_BIDI_EN | IDNA_BIDI_AN
+    } else {
+        first == IDNA_BIDI_L
+            && seen & (IDNA_BIDI_R_AL | IDNA_BIDI_AN | IDNA_BIDI_OTHER) == 0
+            && last & (IDNA_BIDI_L | IDNA_BIDI_EN) != 0
+    }
+    if !keeps && bidi.broken is .None { bidi.broken = .Some(bidi.label) }
+}
+
+/// Whether `bs` holds U+200C or U+200D (`E2 80 8C` or `E2 80 8D`). Few labels do, so this skips the table lookups.
+priv fn idna_has_joiner(bs: [u8]) -> bool {
+    let i: u64 = 2
+    while i < bs.len() {
+        if (bs[i] == 0x8c || bs[i] == 0x8d) && bs[i - 1] == 0x80 && bs[i - 2] == 0xe2 { return true }
+        i += 1
+    }
+    false
+}
+
+/// Allows U+200D only after a virama, and U+200C there or between scalars that join across it:
+/// `(L|D) T* U+200C T* (R|D)`. One pass, because labels can be long when DNS checks are off.
+priv fn idna_check_joiners(bs: [u8]) fails { std.Malformed } {
+    if !idna_has_joiner(bs) { return }
+    let after_virama = false
+    let joins_next = false
+    let waiting: Option<u64> = .None
+    let pos: u64 = 0
+    while pos < bs.len() {
+        let (cp, width) = if bs[pos] < 128 { (bs[pos].to_u32(), 1u64) } else { url_utf8_at(bs, pos, bs.len()) }
+        let (code, _) = idna_lookup(IDNA_JOINING, IDNA_JOINING_INDEX, cp.to_u64())
+        if code != 36 {
+            if waiting is .Some(at) {
+                if code != 34 && code != 35 { fail std.Malformed { at } }
+                waiting = .None
+            }
+            if (cp == 0x200c || cp == 0x200d) && !after_virama {
+                if cp == 0x200d || !joins_next { fail std.Malformed { at: pos } }
+                waiting = .Some(pos)
+            }
+            joins_next = code == 33 || code == 35
+        }
+        let (mark, _) = idna_lookup(IDNA_MARKS, IDNA_MARKS_INDEX, cp.to_u64())
+        after_virama = mark == 32 + 9
+        pos += width
+    }
+    if waiting is .Some(at) { fail std.Malformed { at } }
+}

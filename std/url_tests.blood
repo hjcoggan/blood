@@ -2987,6 +2987,53 @@ test "url.domain_to_ascii and domain_to_unicode reject invalid labels, A-labels,
     assert a_err_at == .Some(6u64)
 }
 
+test "url IDNA CheckJoiners allows U+200C and U+200D only in ContextJ positions" {
+    // After a virama, and U+200C between joining letters (Persian).
+    assert std.url.domain_to_ascii("क्\u{200d}ष.example")? == "xn--11b2ezcw70k.example"
+    assert std.url.domain_to_ascii("क्\u{200c}ष.example")? == "xn--11b2ezcs70k.example"
+    assert std.url.domain_to_ascii("نامه\u{200c}ای.com")? == "xn--mgba3gch31f060k.com"
+    assert std.url.domain_to_unicode("xn--mgba3gch31f060k.com")? == "نامه\u{200c}ای.com"
+    // Joining_Type=Transparent marks may sit on either side.
+    let _ = std.url.domain_to_ascii("ب\u{64e}\u{200c}\u{64e}ب.example")?
+
+    let bad: [str; 8] = [
+        "goo\u{200d}gle.com", "goo\u{200c}gle.com", "\u{200d}.example", "\u{200c}.example",
+        "نامه\u{200d}ای.com", "ب\u{200c}.example", "ا\u{200c}ب.example", "ب\u{200c}\u{200c}ب.example",
+    ]
+    for name in bad { assert domain_ascii_fails(name) }
+    assert domain_ascii_fails("xn--google-rf0c.com")
+    let at: Option<u64> = try { let _ = std.url.domain_to_ascii("a.goo\u{200d}gle.com")?; .None } catch { std.Malformed { at } => .Some(at) }
+    assert at == .Some(5)
+
+    let off = std.url.IdnaOptions { verify_dns_length: true, use_std3_ascii_rules: false, check_hyphens: true, check_joiners: false }
+    assert std.url.domain_to_ascii_with("goo\u{200d}gle.com", off)? == "xn--google-rf0c.com"
+
+    let refused: Result<std.url.Url, std.Malformed> = try std.url.parse("https://goo\u{200d}gle.com/")
+    assert refused is .Err(_)
+    // WHATWG leaves all-ASCII hosts unvalidated.
+    assert std.url.parse("https://xn--google-rf0c.com/")?.host == "xn--google-rf0c.com"
+}
+
+test "url IDNA CheckBidi applies the RFC 5893 rule across the whole domain" {
+    assert std.url.domain_to_ascii("אב.com")? == "xn--4dbc.com"
+    assert std.url.domain_to_ascii("א1.example")? == "xn--1-zhc.example"
+    // Without a right-to-left scalar anywhere, the rule does not apply.
+    assert std.url.domain_to_ascii("0é.1a")? == "xn--0-bga.1a"
+
+    let bad: [str; 6] = ["אa.com", "aא.com", "0א.com", "א1٠.com", "א-é.com", "א.0a"]
+    for name in bad { assert domain_ascii_fails(name) }
+    assert domain_ascii_fails("xn--a-zhc.com")
+    // The offset names the label that breaks the rule, even when it comes first.
+    let at: Option<u64> = try { let _ = std.url.domain_to_ascii("a.0b.א")?; .None } catch { std.Malformed { at } => .Some(at) }
+    assert at == .Some(2)
+
+    let off = std.url.IdnaOptions { verify_dns_length: true, use_std3_ascii_rules: false, check_hyphens: true, check_bidi: false }
+    assert std.url.domain_to_ascii_with("אa.com", off)? == "xn--a-zhc.com"
+
+    let refused: Result<std.url.Url, std.Malformed> = try std.url.parse("https://אa.com/")
+    assert refused is .Err(_)
+}
+
 test "url.domain_to_ascii_with and domain_to_unicode_with honor IdnaOptions" {
     let std3: std.url.IdnaOptions = std.url.IdnaOptions {
         verify_dns_length: true,

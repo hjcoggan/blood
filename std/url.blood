@@ -10,7 +10,7 @@
 /// `xn--` labels pass without Punycode validation, followed by empty and forbidden domain code point
 /// checks), while non-ASCII domain hosts delegate to internal `idna_to_ascii_whatwg` (using
 /// non-strict [[std.url.domain_to_ascii_with]] options; bare `xn--` labels are rejected there).
-/// These hosts undergo nontransitional UTS #46 mapping and NFC, without Bidi or ContextJ/O checks.
+/// These hosts undergo nontransitional UTS #46 mapping and NFC, and the Bidi and ContextJ checks.
 /// Clean ASCII `http://` and `https://` URLs stay on a single-pass SIMD fast path with inline SSO
 /// storage up to 23 bytes.
 ///

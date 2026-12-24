@@ -1,6 +1,7 @@
 /// Run `blood run /path/to/tools/gen-idna.blood > data.blood` in a directory
 /// containing these files from https://www.unicode.org/Public/18.0.0/:
-/// ucd/UnicodeData.txt, ucd/DerivedNormalizationProps.txt, idna/IdnaMappingTable.txt.
+/// ucd/UnicodeData.txt, ucd/DerivedNormalizationProps.txt, idna/IdnaMappingTable.txt,
+/// ucd/extracted/DerivedJoiningType.txt.
 /// On success, copy data.blood to std/url/idna/data.blood.
 /// Unicode License V3 (see UNICODE-LICENSE.txt). No files needed at runtime.
 namespace gen_idna
@@ -80,6 +81,29 @@ priv fn fields(line: str) -> Vec<str> {
     prefix[0].trim().split(";")
 }
 
+/// Bidi_Class codes for IDNA_BIDI. A miss means L. Keep in step with IDNA_BIDI_* in checks.blood.
+priv fn bidi_code(name: str) -> u64 {
+    match name {
+        "R" | "AL" => 33,
+        "AN" => 34,
+        "EN" => 35,
+        "NSM" => 36,
+        "ES" | "CS" | "ET" | "ON" | "BN" => 37,
+        _ => 38,
+    }
+}
+
+/// Joining_Type codes for IDNA_JOINING. A miss means any type the ContextJ rule never matches.
+priv fn joining_code(name: str) -> u64 {
+    match name {
+        "L" => 33,
+        "R" => 34,
+        "D" => 35,
+        "T" => 36,
+        _ => 0,
+    }
+}
+
 priv fn expand(mut out: Vec<u64>, cp: u64, decompositions: Map<u64, Vec<u64>>) {
     if decompositions.get_view(cp) is .Some(parts) {
         for i in 0..parts.len() { expand(mut out, parts[i], decompositions) }
@@ -93,9 +117,11 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
     let ucd = std.sys.Fs.read_text("UnicodeData.txt") ?? ""
     let props = std.sys.Fs.read_text("DerivedNormalizationProps.txt") ?? ""
     let idna = std.sys.Fs.read_text("IdnaMappingTable.txt") ?? ""
+    let joining = std.sys.Fs.read_text("DerivedJoiningType.txt") ?? ""
     assert std.enc.hex_32(std.crypto.sha256(ucd)) == "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950"
     assert std.enc.hex_32(std.crypto.sha256(props)) == "98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd"
     assert std.enc.hex_32(std.crypto.sha256(idna)) == "a03b1eb38032268c696406a83f0972d6a815acd2c8d4151d42ec0fda70ffced1"
+    assert std.enc.hex_32(std.crypto.sha256(joining)) == "e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed"
 
     let excluded = Vec.filled<bool>(0x110000, false)
     for line in props.lines() {
@@ -106,10 +132,12 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
     }
     let decompositions: Map<u64, Vec<u64>> = Map.new()
     let classes: Vec<(u64, u64)> = []
+    let directions: Vec<(u64, u64)> = []
     for line in ucd.lines() {
         let f = line.split(";")
         if f.len() < 6 { continue }
         let cp = hex(f[0])
+        if f[4] != "L" { directions.push((cp, bidi_code(f[4]))) }
         if f[2].starts_with("M") {
             let cls = std.num.parse_u64(f[3]) ?? 256
             assert cls < 256 && cp >= 0x300
@@ -169,6 +197,22 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
     for (cp, cls) in classes {
         if valid[cp] { add(mut marks, cp, [32 + cls]) }
     }
+    let bidi: Vec<Row> = []
+    for (cp, code) in directions {
+        if valid[cp] { add(mut bidi, cp, [code]) }
+    }
+    let joins = Vec.filled<u64>(0x110000, 0)
+    for line in joining.lines() {
+        let f = fields(line)
+        if f.len() < 2 { continue }
+        let (lo, hi) = bounds(f[0])
+        let code = joining_code(f[1].trim())
+        for cp in lo..=hi { joins[cp] = code }
+    }
+    let joiners: Vec<Row> = []
+    for cp in 0..joins.len() {
+        if valid[cp] && joins[cp] != 0 { add(mut joiners, cp, [joins[cp]]) }
+    }
     // Only valid/deviation scalars can reach recomposition. Check closure
     // before omitting every unreachable pair (including uppercase letters).
     let keys: Vec<u64> = []
@@ -189,6 +233,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
     emit(mut out, "IDNA_MAP", mappings)
     emit(mut out, "IDNA_MARKS", marks)
     emit(mut out, "IDNA_PAIRS", pairs)
+    emit(mut out, "IDNA_BIDI", bidi)
+    emit(mut out, "IDNA_JOINING", joiners)
     let ok = try { std.sys.Stdio.write_out(out)?; true } catch { std.sys.IoError { .. } => false }
     assert ok
 }
