@@ -109,6 +109,34 @@ test "mutation DELETE and UPDATE reuse a cached operand program with a fresh val
     }
 }
 
+test "mutation DELETE and UPDATE by a BLOB key seek and leave TEXT with the same bytes" {
+    provide { std.sys.MemFs } {
+        let db = Database.open_memory_rw()?
+        defer Database.close(move db)
+        let _ = db.exec("CREATE TABLE t(k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID; CREATE TABLE c(a BLOB, n INTEGER, v TEXT, PRIMARY KEY(a, n)) WITHOUT ROWID; CREATE TABLE r(k BLOB UNIQUE, v TEXT); BEGIN")?
+        for i in 1000u64..3000 {
+            let row: Vec<OwnedVal> = [OwnedVal.blob("k$i"), OwnedVal.text("0123456789abcdef0123456789abcdef0123456789abcdef")]
+            let _ = db.exec_params("INSERT INTO t VALUES (?1, ?2)", row.view_of())?
+            let _ = db.exec_params("INSERT INTO c VALUES (?1, 1, ?2)", row.view_of())?
+            let _ = db.exec_params("INSERT INTO r VALUES (?1, ?2)", row.view_of())?
+        }
+        let _ = db.exec("INSERT INTO t VALUES ('k2000', 'text'); INSERT INTO r VALUES ('k2000', 'text'); COMMIT")?
+        let start = db.session.pager.requests
+        assert db.exec("DELETE FROM t WHERE v = 'none'")?.changes == 0
+        let scan = db.session.pager.requests - start
+        let key: Vec<OwnedVal> = [OwnedVal.blob("k2000")]
+        for sql in ["UPDATE t SET v = 'new' WHERE k = ?1", "DELETE FROM t WHERE k = ?1", "UPDATE c SET v = 'new' WHERE a = ?1 AND n = 1", "DELETE FROM c WHERE a = ?1", "UPDATE r SET v = 'new' WHERE k = ?1", "DELETE FROM r WHERE k = ?1"] {
+            let at = db.session.pager.requests
+            assert db.exec_params(sql, key.view_of())? == 1
+            assert (db.session.pager.requests - at) * 4 < scan
+        }
+        let left = db.query("SELECT v FROM t WHERE k = 'k2000'")?
+        assert left.rows.len() == 1
+        let right = db.query("SELECT v FROM r WHERE k = 'k2000'")?
+        assert right.rows.len() == 1
+    }
+}
+
 test "mutation INSERT SELECT into WITHOUT ROWID in WAL mode" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let tmp = std.r#test.TempDir.with_prefix("w3-mwal")?

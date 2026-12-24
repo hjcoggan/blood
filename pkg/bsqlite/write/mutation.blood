@@ -255,6 +255,9 @@ priv fn mu_pk_term(q: Query, expr: ExprId, column: ColumnId, coll: Collation) ->
     if c.aff is .Text && is_text(c.lit) {
         return .Some((owned_of(c.lit, Buf { row: b"", lits: q.lits.view_of(), agg: b"" }), expr))
     }
+    if c.aff is .Blob && c.lit is .LitBlob {
+        return .Some((owned_of(c.lit, Buf { row: b"", lits: q.lits.view_of(), agg: b"" }), expr))
+    }
     .None
 }
 
