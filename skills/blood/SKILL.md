@@ -55,7 +55,7 @@ str/std.text ("$x" "${e}"; .clone()->str; s[a..b]->view str traps utf8_boundary;
   .len()->u64 .byte(u64)->u8 .is_empty()->bool .starts_with(str)->bool .ends_with(str)->bool .contains(str)->bool
   .find(str)/.find_from(str,u64)->u64 fails { NotFound } mut .push(str)
   .trim()->str .split(str)->Vec<str> .lines()->Vec<str> .replace(str,str)->str
-  std.text: join(Vec<str>,str)->str show<T:Show>(T)->str push_u64(mut s:str,u64) push_i64(mut s:str,i64)
+  std.text: join([str],str)->str show<T:Show>(T)->str push_u64(mut s:str,u64) push_i64(mut s:str,i64)
   from_utf8(Vec<u8>)/from_utf8_slice([u8])->str fails { Malformed }
   .chars()->std.text.Chars (for c:u32) .is_char_boundary(u64)->bool .floor_char_boundary(u64)->u64 std.text.decode_char(str,u64)->std.text.Decoded
 std.bytes.Bytes (auto-borrows [u8]; std.bytes.of_str(str)->Vec<u8>):

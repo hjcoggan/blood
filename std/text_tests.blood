@@ -459,6 +459,13 @@ test "push, push_ascii, and push_char handle all 128 ASCII bytes, UTF-8, and sca
     assert big.len == 4000 && big.starts_with("abcdabcd") && big.ends_with("abcdabcd")
 }
 
+test "join accepts a borrowed slice without copying it" {
+    let words: Vec<str> = ["alpha", "beta", "gamma"]
+    let line: str = std.text.join(words.view_of(), ", ")
+    assert line == "alpha, beta, gamma"
+    assert words.len() == 3 && words[0] == "alpha"
+}
+
 test "join, repeat, and replace handle edge cases, UTF-8, and scale linearly" {
     let empty: Vec<str> = []
     assert std.text.join(empty, ",") == ""

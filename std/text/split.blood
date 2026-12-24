@@ -474,11 +474,11 @@ priv fn join_slow(items: [str], sep_bytes: [u8]) -> str requires items.len >= 2u
 /// `buf<u8>` when `total > 23` using 8-byte word stores for eligible short writes while
 /// `pos <= total - 8` and `copy_bytes_range` for wider or tail writes.
 @overflow(wrap)
-pub fn std.text.join(parts: Vec<str>, sep: str) -> str {
+pub fn std.text.join(parts: [str], sep: str) -> str {
     let n: u64 = parts.len()
     if n == 0 { return "" }
     if n == 1 { return parts[0].clone() }
-    let items: [str] = parts.view_of()
+    let items: [str] = parts
     let sep_bytes: [u8] = sep
     let sep_len: u64 = sep_bytes.len
     if sep_len == 1 && n <= 64 {
