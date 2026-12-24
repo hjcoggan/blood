@@ -3752,7 +3752,8 @@ priv fn ReadyFrontier.await_hints_as(mut f: ReadyFrontier, wave: Wave, i: u64, h
         let n = f.enqueue_as(dep, depth, spec)
         if n == i { continue }
         if f.held(n) && !(f.reach(wave, n, i) is .Clear) {
-            f.refusal.taint(reader)
+            // A lookahead hint is scheduling only, never a refusal-provenance read; skipping a
+            // cyclic hint leaves the claim's actual read barrier intact, so it does not taint.
             continue
         }
         f.todo[i].needs += 1

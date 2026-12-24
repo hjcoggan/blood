@@ -563,6 +563,40 @@ priv fn warm_layer_src(layer_body: str, bad_body: str) -> str {
     s
 }
 
+test "K2 dirty cohort: ownership error behind mutually recursive helpers stays bounded" {
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let saved = bp_save_env(["BLOOD_TEST_COHORT", "BLOOD_NO_VERDICT_CACHE"])
+        defer { bp_restore_env(saved) }
+        blood.drive_core.host_setenv("BLOOD_NO_VERDICT_CACHE", "1")
+
+        let dir = std.os.temp_dir(sse_tmp(), "k2-dirty-recursive")?
+        defer { std.os.remove_all(dir) ?? () }
+        let src = "namespace app;\nstruct Item { key: str }\nstruct Holder { key: str }\n"
+        src.push("fn keep(old: Item) -> Holder { Holder { key: old.key } }\n")
+        src.push("fn bad(n: u32) -> u32 { let _h = keep(Item { key: \"a\" }); n }\n")
+        src.push("fn ping(n: u32) -> u32 { if n == 0 { bad(n) } else { pong(n - 1) } }\n")
+        src.push("fn pong(n: u32) -> u32 { if n == 0 { bad(n) } else { ping(n - 1) } }\n")
+        for i in 0u64..16u64 {
+            src.push("test \"t_${i}_\" { assert ping(1) == 0 }\n")
+        }
+        let root = kdc_write_suite(dir, src)?
+        let disk = blood.drive_core.system_disk()
+        let id = blood.emit.BinaryIdentity.from_hash(blood.query.cd_hash(93), "")?
+        let targets: Vec<str> = ["src/suite_tests.blood"]
+
+        let (r_on, w_on) = kdc_run(mut disk, dir, root, "db-on", id, targets.clone(), "", "")?
+        let (r_off, w_off) = kdc_run(mut disk, dir, root, "db-off", id, targets.clone(), "", "0")?
+        assert !r_on.ok && r_on.exit_code == 2 && r_on.passed == 0 && r_on.refused == 16u64
+        assert w_on <= 2u64 && w_off <= 2u64
+        kdc_assert_parity(r_on, r_off)
+        for c in r_on.choices {
+            let why = c.refusal ?? ""
+            assert why.contains("moved_read_param") && why.contains("keep")
+        }
+        kdc_assert_singleton_oracle(mut disk, dir, root, id, targets, r_on, ["app.t_0_", "app.t_15_"])?
+    }
+}
+
 test "K2 dirty cohort: shared broken helper stays bounded across N, depths, modes, and warm edits" {
     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
         let saved = bp_save_env(["BLOOD_TEST_COHORT", "BLOOD_NO_VERDICT_CACHE", "BLOOD_QUERY_V2_COLD"])
