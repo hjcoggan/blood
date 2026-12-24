@@ -43,6 +43,8 @@ priv struct FastRun {
     priv scratch_init: bool,
     /// Path H: whether a literal regex range is currently open across chunks.
     priv range_active: bool,
+    /// Path D: bytes of the last chunk after the line `q` stopped at.
+    priv unread: u64,
 }
 
 priv fn fast_run_new(sep: u8, posix: bool) -> FastRun {
@@ -57,6 +59,7 @@ priv fn fast_run_new(sep: u8, posix: bool) -> FastRun {
         pair_saved: false,
         scratch_init: false,
         range_active: false,
+        unread: 0u64,
     }
 }
 
@@ -566,13 +569,14 @@ priv fn fast_process_stream(prog: Program, plan: FastPlan, mut src: ChunkSource,
 }
 
 /// Streams one `ChunkSource` through the selected plan, closing its descriptor on every exit.
-priv fn fast_process_source(prog: Program, plan: FastPlan, move src: ChunkSource, mut st: FastRun, mut stage: std.bytes.Bytes, mut buf_a: std.bytes.Bytes, mut buf_b: std.bytes.Bytes, mut slab: std.bytes.Bytes, mut scratch: RegexScratch, mut out: OutWriter) needs { std.sys.Fs, std.sys.Stdio } fails { SedError } {
+priv fn fast_process_source(prog: Program, plan: FastPlan, move src: ChunkSource, mut st: FastRun, mut stage: std.bytes.Bytes, mut buf_a: std.bytes.Bytes, mut buf_b: std.bytes.Bytes, mut slab: std.bytes.Bytes, mut scratch: RegexScratch, mut out: OutWriter) needs { std.sys.Fs, std.sys.Stdio, SedHost } fails { SedError } {
     let res: Option<SedError> = try {
         fast_process_stream(prog, plan, mut src, mut st, mut stage, mut buf_a, mut buf_b, mut slab, mut scratch, mut out)?;
         .None
     } catch {
         e => .Some(e),
     }
+    if st.quit is .Some(_) && src.fd_slot.is_empty_linear() { SedHost.unread_stdin(st.unread + src.buf.len()) }
     src.close_quiet()
     if res is .Some(err) { fail err }
 }
@@ -582,7 +586,7 @@ priv fn fast_process_source(prog: Program, plan: FastPlan, move src: ChunkSource
 // ---------------------------------------------------------------------------
 
 /// Runs `prog.fast_plan` over `files` (stdin when empty), or answers `.None` so the VM runs.
-priv fn run_fast_plan(prog: Program, cfg: CliConfig, files: [str], mut out: OutWriter) -> Option<StreamResult> needs { std.sys.Fs, std.sys.Stdio } fails { SedError } {
+priv fn run_fast_plan(prog: Program, cfg: CliConfig, files: [str], mut out: OutWriter) -> Option<StreamResult> needs { std.sys.Fs, std.sys.Stdio, SedHost } fails { SedError } {
     let plan: FastPlan = prog.fast_plan
     if plan is .None || (cfg.buffering is .Unbuffered) {
         return .None

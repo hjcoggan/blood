@@ -532,6 +532,7 @@ priv fn fast_slice_quit(start_line: u64, quit_code: u8, data: [u8], lines: u64, 
     if want <= total_seps {
         let (end, _) = fast_find_nth_sep_scan(data, want, sep)
         stage.push_bytes(data[0..end])
+        st.unread = data.len - end
         if data[end - 1u64] != sep {
             stage.push_byte(sep)
         }

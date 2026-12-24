@@ -633,7 +633,7 @@ priv fn VmState.new(prog: Program, cfg: CliConfig, move reader: LineReader, out_
 
 /// Closes `st`'s input reader, returning `(had_error, shared)` so callers can carry pending `w`
 /// separators and regex state across `-i` input files (and restore `shared` on error exits too).
-priv fn vm_finish(move st: VmState) -> (bool, VmSharedState) needs { std.sys.Fs } {
+priv fn vm_finish(move st: VmState) -> (bool, VmSharedState) needs { std.sys.Fs, SedHost } {
     let had_io_error: bool = st.reader.had_error
     let VmState { reader, wpend, last_regex, regex_has_sub, .. } = move st
     reader.close()

@@ -15,16 +15,19 @@ priv struct IoRawRec {
 /// Host-level operations missing from `std.sys.Stdio` and `std.sys.Fs` today:
 /// byte-exact writes to standard error (`w /dev/stderr`, preserving non-UTF-8 bytes, `-z` NUL
 /// records, and chomped final lines without `Stdio.eprintln`'s trailing newline) and applying
-/// POSIX permission bits to an open `-i` temporary descriptor across `umask`.
+/// POSIX permission bits to an open `-i` temporary descriptor across `umask`. `unread_stdin` moves a
+/// seekable standard input back over `count` bytes that were read but not used.
 pub service SedHost {
     fn write_err(bytes: [u8]) fails { std.sys.IoError };
     fn chmod_temp(fd: std.os.Fd, mode: u32);
+    fn unread_stdin(count: u64);
 }
 
 /// Pure no-op [[SedHost]] for in-memory slice runners that never touch host descriptors.
 pub layer NullSedHost: SedHost {
     fn write_err(_bytes: [u8]) fails { std.sys.IoError } {}
     fn chmod_temp(_fd: std.os.Fd, _mode: u32) {}
+    fn unread_stdin(_count: u64) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -857,8 +860,14 @@ pub fn LineReader.next_line(mut r: LineReader, mut out: std.bytes.Bytes) -> Line
     }
 }
 
-/// Closes any open input descriptor and consumes the reader.
-pub fn LineReader.close(move r: LineReader) needs { std.sys.Fs } {
+/// Closes any open input descriptor and consumes the reader. Standard input stays open for the next
+/// command, so the bytes read past the last line used are given back (POSIX XCU 1.4, INPUT FILES).
+pub fn LineReader.close(move r: LineReader) needs { std.sys.Fs, SedHost } {
+    if r.source is .Stdin {
+        let unread: u64 = r.buf.len() - r.pos
+        if r.has_pending { unread += r.pending_line.len() + (if r.pending_chomped { 0u64 } else { 1u64 }) }
+        if unread > 0u64 { SedHost.unread_stdin(unread) }
+    }
     let LineReader { fd_slot, .. } = move r
     close_fd_vec_quiet(move fd_slot)
 }

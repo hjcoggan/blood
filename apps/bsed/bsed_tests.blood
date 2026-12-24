@@ -340,11 +340,13 @@ priv layer TestStdio: std.sys.Stdio needs { TestStdioTape } {
 priv layer TestSedHost: SedHost needs { TestStdioTape } {
     fn write_err(data: [u8]) fails { std.sys.IoError } { TestStdioTape.write_err(data)? }
     fn chmod_temp(_fd: std.os.Fd, _mode: u32) {}
+    fn unread_stdin(_count: u64) {}
 }
 
 priv layer FailErrSedHost: SedHost {
     fn write_err(_data: [u8]) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSPC, "<stderr>") }
     fn chmod_temp(_fd: std.os.Fd, _mode: u32) {}
+    fn unread_stdin(_count: u64) {}
 }
 
 priv layer FailReadStdio: std.sys.Stdio {
@@ -507,6 +509,7 @@ priv layer BsedRecordChmodHost: SedHost, BsedChmodLog {
     let modes: std.sync.Shared<std.sync.Mutex<Vec<u32>>> = std.sync.Shared.new_mutex<Vec<u32>>([])
     fn write_err(_data: [u8]) fails { std.sys.IoError } {}
     fn chmod_temp(_fd: std.os.Fd, mode: u32) { modes.with_mutex { mut st => st.push(mode) } }
+    fn unread_stdin(_count: u64) {}
     fn take_modes() -> Vec<u32> { modes.with_mutex { mut st => std.mem.take(mut st) } }
 }
 
@@ -699,6 +702,18 @@ priv layer CutTarget(
         }
         false
     }
+}
+
+priv shareable service BsedUnreadLog {
+    fn take_unread() -> u64;
+}
+
+priv layer BsedRecordUnreadHost: SedHost, BsedUnreadLog {
+    let total: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn write_err(_data: [u8]) fails { std.sys.IoError } {}
+    fn chmod_temp(_fd: std.os.Fd, _mode: u32) {}
+    fn unread_stdin(count: u64) { total.with_mutex { mut st => st += count } }
+    fn take_unread() -> u64 { total.with_mutex { mut st => std.mem.replace(mut st, 0) } }
 }
 
 priv fn exec_bytes_full(raw_args: Vec<std.bytes.Bytes>, stdin_bytes: [u8], chunk_lens: [u64]) -> ExecBytes needs { std.sys.Fs, std.sys.Env } {
@@ -4028,6 +4043,26 @@ test "seeded split stdin reads match unsplit stdin and run_vm_bytes across arbit
             let vm_code = run_vm_bytes(prog, cfg, iv, mut vm_out)?
             assert vm_code == 0
             assert std.bytes.eq(chunked.out_buf.view_of(), vm_out.view_of())
+        }
+    }
+}
+
+test "a script that quits hands back the standard input it read ahead" {
+    // Six two-byte lines.
+    let input: str = "a\nb\nc\nd\ne\nf\n"
+    let cases: [(str, u64)] = [
+        ("2q", 8), ("2Q", 8), ("s/a/b/;3q", 6), ("/c/q", 6), ("N;N;q", 6), ("y/a/b/;2q", 8), ("6q", 0), ("p", 0),
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Test, BsedRecordUnreadHost } {
+        std.sys.write_text("/in.txt", input)?
+        for (script, unread) in cases {
+            for (flag, stdin_file, want) in [("-n", "-", unread), ("-u", "-", unread), ("-n", "/in.txt", 0u64)] {
+                provide { std.sys.Stdio.Capture } {
+                    std.sys.Stdio.Capture.feed_text(input)
+                    assert exec_raw_words_hosted(raw_words([flag.clone(), script.clone(), stdin_file.clone()])) == 0
+                    assert BsedUnreadLog.take_unread() == want
+                }
+            }
         }
     }
 }
