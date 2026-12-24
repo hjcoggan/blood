@@ -254,6 +254,15 @@ priv fn try_expr_head_cond(mut c: ParseCursor, mut tree: Surface, constructors: 
 /// [[parse_is_rhash]] then still let an unclosed bracket before the `mut` be the answer.
 priv const EXPR_MUT_MSG: str = "`mut` can't start this expression: it goes before a parameter, an argument (`f(mut x)`) or a loop's list (`for x in mut xs`). Elsewhere, change the value itself, as in `c.n += 1` or `v.push(1)`. $MATCH_IN_PLACE. To name something `mut`, use `r#mut`"
 
+/// `scope(max_concurrency = N) { .. }` is the structured-concurrency form;
+/// any other `scope(...)` is a call to a function named `scope`.
+priv fn scope_paren_is_concurrency(c: ParseCursor) -> bool {
+    if c.pos + 3u64 >= c.tokens.len() { return false }
+    let name = c.tokens[c.pos + 2u64]
+    let eq = c.tokens[c.pos + 3u64]
+    name.kind is Tok.Word && name.text == "max_concurrency" && eq.kind is Tok.Punct { p: Punct.Assign }
+}
+
 /// Group spans, verbatim literal spellings, contextual keywords and
 /// convention-bearing arguments must survive the lexer-to-arena boundary.
 @overflow(wrap)
@@ -360,7 +369,13 @@ priv fn expr_primary(mut c: ParseCursor, mut tree: Surface, constructors: bool) 
             let body = parse_braces(mut c, mut tree)?;
             emit_expr(mut tree, parsed_span(c, tspan.lo), move SurfaceExprKind.Provide { items, body })
         },
-        Tok.ExprHead { k: ExprHead.Scope } if c.quote_depth == 0 && next_kind(c) is Tok.Punct { p: Punct.LBrace | Punct.LParen } => try_expr_head_cond(mut c, mut tree, constructors, ExprHead.Scope, tspan, true)?,
+        Tok.ExprHead { k: ExprHead.Scope } if c.quote_depth == 0 && next_kind(c) is Tok.Punct { p: Punct.LBrace | Punct.LParen } => {
+            if (next_kind(c) is Tok.Punct { p: Punct.LParen }) && !scope_paren_is_concurrency(c) {
+                expr_word_primary(mut c, mut tree, constructors, tspan)?
+            } else {
+                try_expr_head_cond(mut c, mut tree, constructors, ExprHead.Scope, tspan, true)?
+            }
+        },
         Tok.ExprHead { k: ExprHead.All } if c.quote_depth == 0 && next_kind(c) is Tok.Punct { p: Punct.LBrace } => try_expr_head_cond(mut c, mut tree, constructors, ExprHead.All, tspan, false)?,
         Tok.ExprHead { k: ExprHead.Race } if c.quote_depth == 0 && next_kind(c) is Tok.Punct { p: Punct.LBrace } => try_expr_head_cond(mut c, mut tree, constructors, ExprHead.Race, tspan, false)?,
         Tok.ExprHead { k: ExprHead.RaceOk } if c.quote_depth == 0 && next_kind(c) is Tok.Punct { p: Punct.LBrace } => try_expr_head_cond(mut c, mut tree, constructors, ExprHead.RaceOk, tspan, false)?,

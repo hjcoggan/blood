@@ -55,7 +55,7 @@ pub fn word_name_kind(t: LexToken, position: WordPosition, next: Tok) -> WordNam
         } else { .WrongPosition },
         Tok.Number => if t.text.len == 0u64 || t.text.len > 128u64 { WordName.NotIdentifier } else if position is WordPosition.Member && member_index(t.text) { WordName.Plain } else { WordName.WrongPosition },
         Tok.TypeHead { k } => if !(position is WordPosition.TypeHead) || (k is TypeHead.Simd && !(next is Tok.Punct { p: Punct.Lt })) { WordName.Plain } else { WordName.WrongPosition },
-        Tok.ExprHead { k } => if !(position is WordPosition.ExprFallback) || !expr_head_forbids_brace(k) || !(next is Tok.Punct { p: Punct.LBrace } || ((k is ExprHead.Scope || k is ExprHead.WithTimeout) && next is Tok.Punct { p: Punct.LParen })) { WordName.Plain } else { WordName.WrongPosition },
+        Tok.ExprHead { k } => if !(position is WordPosition.ExprFallback) || !expr_head_forbids_brace(k) || (k is ExprHead.Scope && next is Tok.Punct { p: Punct.LParen }) || !(next is Tok.Punct { p: Punct.LBrace } || ((k is ExprHead.Scope || k is ExprHead.WithTimeout) && next is Tok.Punct { p: Punct.LParen })) { WordName.Plain } else { WordName.WrongPosition },
         _ => WordName.NotIdentifier,
     }
 }

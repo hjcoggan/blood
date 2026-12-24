@@ -829,6 +829,24 @@ test "let-else parses quoted string and boolean literal patterns" {
     assert lit_count == 3
 }
 
+test "unqualified call to a function named scope parses as a call" {
+    let t = parse("namespace repro; pub fn scope<T>(name: str, body: () -> T) -> T { let _ = name; body() } pub fn use_it() -> u64 { scope(\"lighting\", { => 1u64 }) }")?
+    let calls: u64 = 0
+    for e in t.exprs {
+        match e.kind {
+            SurfaceExprKind.Call { .. } => calls += 1,
+            _ => (),
+        }
+    }
+    assert calls >= 1
+    let s = parse("fn f() { scope(max_concurrency = 2) { () } }")?
+    let scopes: u64 = 0
+    for e in s.exprs {
+        if e.kind is .Scope { .. } { scopes += 1 }
+    }
+    assert scopes == 1
+}
+
 test "scope max_concurrency accepts unsuffixed, u32, and u64 integer literals" {
     for (literal, want) in [
         ("2", 2u64), ("5000000000", 5000000000), ("4u64", 4), ("4u32", 4),

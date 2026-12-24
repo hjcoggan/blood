@@ -72,7 +72,7 @@ test "word schema refuses reserved members nonwords and unimplemented expression
     assert word_refusal("  if", WordPosition.Name)?;
     assert !word_refusal("  str", WordPosition.Name)?;
     assert !word_refusal("  scope.len()", WordPosition.ExprFallback)?;
-    assert word_refusal("  scope(n)", WordPosition.ExprFallback)?;
+    assert !word_refusal("  scope(n)", WordPosition.ExprFallback)?;
     assert !word_refusal("  all()", WordPosition.ExprFallback)?;
     assert word_refusal("  quote {", WordPosition.ExprFallback)?
 }
