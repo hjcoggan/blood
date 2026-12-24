@@ -1078,7 +1078,8 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     uint32_t ev_mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
     if (!s->no_key) ev_mask |= XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_FOCUS_CHANGE;
     if (!s->ignores_mouse) {
-        ev_mask |= XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION;
+        ev_mask |= XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION
+                 | XCB_EVENT_MASK_LEAVE_WINDOW;
     }
     bool override_redirect = s->no_key || s->is_overlay;
     xcb_visualid_t argb = s->is_panel ? x11_argb_visual(scr) : XCB_NONE;
@@ -1209,6 +1210,13 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             if (!s->no_key && fe->mode == XCB_NOTIFY_MODE_NORMAL && fe->detail != XCB_NOTIFY_DETAIL_POINTER) {
                 set_focus(s, type == XCB_FOCUS_IN);
             }
+        } else if (type == XCB_LEAVE_NOTIFY) {
+            // Nothing is under a pointer that has left, as on Wayland. A held button keeps the
+            // pointer here until it lets go, and then the server says again that it left.
+            const xcb_leave_notify_event_t *le = (const xcb_leave_notify_event_t *)ev;
+            uint16_t held = XCB_BUTTON_MASK_1 | XCB_BUTTON_MASK_2 | XCB_BUTTON_MASK_3;
+            bool grab = le->mode == XCB_NOTIFY_MODE_GRAB || (le->mode == XCB_NOTIFY_MODE_NORMAL && (le->state & held));
+            if (!s->ignores_mouse && !grab) push_point(s, EV_MOVE, x11_pointer_mods(s, le->state), -1.0, -1.0);
         } else if (type == XCB_MOTION_NOTIFY) {
             if (!s->ignores_mouse) {
                 const xcb_motion_notify_event_t *mn = (const xcb_motion_notify_event_t *)ev;

@@ -2179,6 +2179,13 @@ static void send_x11(LinuxShell *s, uint8_t type, uint8_t detail, uint16_t state
     pump_x11(s);
 }
 
+static void leave_x11(LinuxShell *s, uint8_t mode, uint16_t state) {
+    pending = calloc(1, sizeof(*pending));
+    assert(pending);
+    *(xcb_leave_notify_event_t *)pending = (xcb_leave_notify_event_t){ .response_type = XCB_LEAVE_NOTIFY, .mode = mode, .state = state };
+    pump_x11(s);
+}
+
 static void expect(LinuxShell *s, uint32_t kind, uint32_t mods) {
     assert(s->head < s->tail);
     HostEvent ev = s->inbox[s->head++];
@@ -2201,6 +2208,16 @@ int main(void) {
     expect(&s, EV_SCROLL, UI_MOD_CMD);
     expect(&s, EV_DOWN, 0);
     expect(&s, EV_UP, 0);
+
+    // A pointer that leaves is a move outside the window, but not while a button holds it.
+    leave_x11(&s, XCB_NOTIFY_MODE_NORMAL, XCB_BUTTON_MASK_1);
+    leave_x11(&s, XCB_NOTIFY_MODE_GRAB, 0);
+    assert(s.head == s.tail);
+    leave_x11(&s, XCB_NOTIFY_MODE_UNGRAB, XCB_BUTTON_MASK_1 | XCB_MOD_MASK_SHIFT);
+    assert(s.head < s.tail && s.inbox[s.head].a == -16 && s.inbox[s.head].b == -16);
+    expect(&s, EV_MOVE, UI_MOD_SHIFT);
+    leave_x11(&s, XCB_NOTIFY_MODE_NORMAL, 0);
+    expect(&s, EV_MOVE, 0);
 
     ptr_motion(&s, NULL, 0, 0, 0);
     expect(&s, EV_MOVE, 0);
