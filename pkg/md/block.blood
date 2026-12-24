@@ -319,12 +319,14 @@ priv fn push_trimmed_span(s: [u8], seg: u64, end: u64, mut out: Vec<Span>) {
 }
 
 /// Splits row `s[from..to]` into trimmed byte spans inside `s` without allocating strings,
-/// keeping `|` inside matched backtick code spans together with its cell.
+/// keeping `|` inside matched backtick code spans together with its cell, except in GFM.
 /// Scans 32 bytes at a time for `|` and `` ` ``; handles matched single-backtick spans inline
 /// and only falls back to `next_row_pipe` / `LazyVec` on multi-backtick or unmatched runs.
 @overflow(wrap)
-priv fn split_row_spans_ex(s: [u8], from: u64, to: u64, may_escape: bool, mut out: Vec<Span>) {
+priv fn split_row_spans_ex(s: [u8], from: u64, to: u64, may_escape: bool, flavor: Flavor, mut out: Vec<Span>) {
     out.clear()
+    // In GFM only a backslash protects a pipe, so backticks are ordinary bytes.
+    let tick: u8 = if flavor is .Gfm { 124u8 } else { 96u8 }
     let st: u64 = from
     let en: u64 = to
     while st < en && is_space(s[st]) { st = st + 1u64 }
@@ -334,7 +336,7 @@ priv fn split_row_spans_ex(s: [u8], from: u64, to: u64, may_escape: bool, mut ou
     let sub: [u8] = s[0u64..en]
     let fallback: bool = false
     let pipe_v = std.simd.u8x32.splat(124u8)
-    let tick_v = std.simd.u8x32.splat(96u8)
+    let tick_v = std.simd.u8x32.splat(tick)
     let seg: u64 = st
     let p: u64 = st
     let skip_to: u64 = st
@@ -383,7 +385,7 @@ priv fn split_row_spans_ex(s: [u8], from: u64, to: u64, may_escape: bool, mut ou
                     seg = p + 1u64
                 }
                 p += 1u64
-            } else if b == 96u8 {
+            } else if b == tick {
                 if may_escape && p > 0u64 && sub[p - 1u64] == '\\' && escaped_at_b(sub, p) {
                     p += 1u64
                 } else if p + 1u64 >= en || sub[p + 1u64] == 96u8 {
@@ -418,16 +420,17 @@ priv fn split_row_spans_ex(s: [u8], from: u64, to: u64, may_escape: bool, mut ou
     push_trimmed_span(s, seg, en, mut out)
 }
 
-priv fn split_row_spans(s: [u8], from: u64, to: u64, mut out: Vec<Span>) {
-    split_row_spans_ex(s, from, to, true, mut out)
+priv fn split_row_spans(s: [u8], from: u64, to: u64, flavor: Flavor, mut out: Vec<Span>) {
+    split_row_spans_ex(s, from, to, true, flavor, mut out)
 }
 
 /// Split one pipe-table row line into trimmed cell spans indexing `row`, clearing `out` first.
-/// Pipes inside matched backtick code spans and escaped `\|` sequences stay within their cell;
+/// Escaped `\|` sequences stay within their cell, and so do pipes inside matched backtick code
+/// spans unless `flavor` is `.Gfm`;
 /// pass each sliced header or body cell to `Inlines.parse_cell` to unescape `\|` before parsing
 /// its inline content (including inside code spans).
-pub fn split_table_row(row: [u8], mut out: Vec<Span>) {
-    split_row_spans(row, 0, row.len, mut out)
+pub fn split_table_row(row: [u8], flavor: Flavor, mut out: Vec<Span>) {
+    split_row_spans(row, 0, row.len, flavor, mut out)
 }
 
 @inline @overflow(wrap)

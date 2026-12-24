@@ -894,7 +894,7 @@ priv fn ans_render_table(mut o: Out, sb: [u8], body_at: u64, heads: [TableColumn
     let escape: u64 = std.bytes.find_byte(sb, body_at, sb.len, 92u8)
     while next < sb.len {
         let l3: Line = line_at_b(sb, next)
-        split_row_spans_ex(sb, l3.at, l3.end, escape < l3.end, mut sc.rspans)
+        split_row_spans_ex(sb, l3.at, l3.end, escape < l3.end, sc.inl.flavor, mut sc.rspans)
         let keep: u64 = std.num.min<u64>(sc.rspans.len(), cols)
         for c in 0..keep {
             let cell: AnsCell = ans_record_cell(sb, sc.rspans[c], mut pool, mut sc, AnsStyle {}, gfm)

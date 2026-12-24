@@ -804,7 +804,7 @@ priv fn htm_render_table(mut o: Out, sb: [u8], body_at: u64, heads: [TableColumn
             skip_plain -= 1u64
         }
         let l3: Line = line_at_b(sb, next)
-        split_row_spans_ex(sb, l3.at, l3.end, escape < l3.end, mut blk.rspans)
+        split_row_spans_ex(sb, l3.at, l3.end, escape < l3.end, opts.flavor, mut blk.rspans)
         let rlen: u64 = blk.rspans.len()
         let emit_cols = row_width(ncols, rlen, l3.next, mut padded)
         out_bytes(mut o, b"<tr>\n")

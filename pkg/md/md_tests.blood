@@ -750,7 +750,7 @@ priv fn record_batch(batch: Batch, mut inlines: Inlines, mut out: std.bytes.Byte
                 while at < tbl.len {
                     let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
                     let row = tbl[at..nl]
-                    split_table_row(row, mut cells)
+                    split_table_row(row, inlines.inl.flavor, mut cells)
                     out.push_str(" ROW(")
                     for k in 0u64..cells.len() {
                         if k > 0u64 { out.push_str(",") }
@@ -800,7 +800,7 @@ test "EventStream matches parse_events identically across 1-byte and odd chunk s
     doc_buf.push_str("```rust\nlet x = 1\n```\n\n")
     doc_buf.push_str("| Plain | Left | Center | Right |\n")
     doc_buf.push_str("| --- | :--- | :---: | ---: |\n")
-    doc_buf.push_str("| a | `x|y` | p\\|q | 9 |\n\n")
+    doc_buf.push_str("| a | `x\\|y` | p\\|q | 9 |\n\n")
     doc_buf.push_str("[r]: https://example.com \"Example\"\n\n")
     doc_buf.push_str("~~~md\nunclosed fence")
     let doc: str = doc_buf.into_str_lossy()
@@ -831,7 +831,7 @@ test "EventStream matches parse_events identically across 1-byte and odd chunk s
         "RAW[", "CODE[0..0|", "\"indented\\n\"",
         "\"rust\":\"let x = 1\\n\"",
         "TBL[n:\"Plain\",l:\"Left\",c:\"Center\",r:\"Right\"]",
-        "ROW(\"a\",\"`x|y`\",\"p\\\\|q\",\"9\")",
+        "ROW(\"a\",\"`x\\\\|y`\",\"p\\\\|q\",\"9\")",
     ]
     for m in more {
         if !has(want, m) { std.r#test.fail_msg(m) }
@@ -891,7 +891,7 @@ test "EventStream preserves ANSI escapes, handles long literal delimiters, bookm
                 while at < tbl.len {
                     let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
                     let row = tbl[at..nl]
-                    split_table_row(row, mut spans)
+                    split_table_row(row, .Gfm, mut spans)
                     for sp in spans {
                         cell_out.push_str("B:")
                         inlines.parse_cell(sp.slice(row), |iev| {

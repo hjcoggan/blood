@@ -740,10 +740,12 @@ priv fn may_table(mut p: Blocks, last: u64, line: [u8], line_off: u64, mut sc: I
     if p.flavor is .CommonMark || (last != p.start && !(p.flavor is .Gfm)) { return false }
     if line[0] != '|' && line[0] != '-' && line[0] != ':' { return false }
     let header = out_view_range(p.text, last, out_len(p.text) - 1)
-    if std.bytes.find_byte(header, 0, header.len, '|') == header.len { return false }
-    split_row_spans(header, 0, header.len, mut sc.rspans)
-    if sc.rspans.len() == 1 && !has_unescaped_pipe_b(header, 0, header.len) { return false }
-    split_row_spans(line, 0, line.len, mut sc.dspans)
+    if p.flavor is .Gfm {
+        // A one-column header needs no pipe, but an underline or a list item comes first.
+        if line[0] == '-' && (setext_level_b(line, 0) > 0 || is_space(line[1])) { return false }
+    } else if !has_unescaped_pipe_b(header, 0, header.len) { return false }
+    split_row_spans(header, 0, header.len, p.flavor, mut sc.rspans)
+    split_row_spans(line, 0, line.len, p.flavor, mut sc.dspans)
     if sc.rspans.len() != sc.dspans.len() { return false }
     let start = p.columns.len()
     for i in 0..sc.dspans.len() {

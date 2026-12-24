@@ -269,22 +269,22 @@ test "duplicate heading ids disambiguate with -1, -2 and skip existing ids" {
 test "split_row_spans_ex fallback honors may_escape for pipes and backticks" {
     let row_pipe: [u8] = "``a`` | b\\|c"
     let spans: Vec<Span> = []
-    split_row_spans_ex(row_pipe, 0u64, row_pipe.len, false, mut spans)
+    split_row_spans_ex(row_pipe, 0u64, row_pipe.len, false, .Document, mut spans)
     assert spans.len() == 3u64
     assert std.bytes.eq(spans[0].slice(row_pipe), "``a``")
     assert std.bytes.eq(spans[1].slice(row_pipe), "b\\")
     assert std.bytes.eq(spans[2].slice(row_pipe), "c")
 
-    split_row_spans_ex(row_pipe, 0u64, row_pipe.len, true, mut spans)
+    split_row_spans_ex(row_pipe, 0u64, row_pipe.len, true, .Document, mut spans)
     assert spans.len() == 2u64
     assert std.bytes.eq(spans[1].slice(row_pipe), "b\\|c")
 
     let row_tick: [u8] = "``a`` | \\`b|c\\`"
-    split_row_spans_ex(row_tick, 0u64, row_tick.len, false, mut spans)
+    split_row_spans_ex(row_tick, 0u64, row_tick.len, false, .Document, mut spans)
     assert spans.len() == 2u64
     assert std.bytes.eq(spans[1].slice(row_tick), "\\`b|c\\`")
 
-    split_row_spans_ex(row_tick, 0u64, row_tick.len, true, mut spans)
+    split_row_spans_ex(row_tick, 0u64, row_tick.len, true, .Document, mut spans)
     assert spans.len() == 3u64
 }
 
