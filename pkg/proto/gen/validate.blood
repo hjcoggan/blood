@@ -466,6 +466,38 @@ priv fn validate_plain_field(mut b: Builder, file_idx: u64, scope: str, mut st: 
     }
 }
 
+// Fields, oneofs, map entries and nested types share one protobuf scope. Two fields, and a field
+// beside a oneof, are compared while they are validated, and a oneof beside a map entry when its
+// Blood type is declared; this covers the pairs left over.
+priv fn check_member_scope(mut b: Builder, file_idx: u64, full: str, raw: RawMessage) {
+    let has_types: bool = raw.nested_messages.len() + raw.nested_enums.len() > 0
+    let in_oneofs: Map<str, Span> = Map.new<str, Span>()
+    let entries: Map<str, Span> = Map.new<str, Span>()
+    for member in raw.members {
+        match member {
+            .Field { field } => if field.is_map { entries.insert(proto_map_entry_name(field.name), field.span) },
+            .Oneof { oneof } => for f in oneof.fields { in_oneofs.insert(f.name.clone(), f.span) },
+        }
+    }
+    for member in raw.members {
+        match member {
+            .Field { field } => check_member_name(mut b, file_idx, full, has_types, entries, field.name, field.span),
+            .Oneof { oneof } => {
+                check_member_name(mut b, file_idx, full, has_types, in_oneofs, oneof.name, oneof.span)
+                for f in oneof.fields { check_member_name(mut b, file_idx, full, has_types, entries, f.name, f.span) }
+            },
+        }
+    }
+}
+
+priv fn check_member_name(mut b: Builder, file_idx: u64, full: str, has_types: bool, others: Map<str, Span>, name: str, span: Span) {
+    if has_types && check_duplicate_symbol(mut b, file_idx, "${full}.${name}", span) { return }
+    if others.get_cloned(name) is .Some(prev) {
+        add_related_diag(mut b, .BloodNameCollision, file_idx, span,
+            "duplicate protobuf symbol '${full}.${name}'", file_idx, prev, "first declared here")
+    }
+}
+
 priv fn build_message(mut b: Builder, file_idx: u64, package: str, parent_full: str, parent_blood: str, raw: RawMessage, mut out: TypeOut) {
     let before: u64 = b.diags.len()
     let full: str = if parent_full.len == 0 { raw.name.clone() } else { "${parent_full}.${raw.name}" }
@@ -508,6 +540,7 @@ priv fn build_message(mut b: Builder, file_idx: u64, package: str, parent_full: 
             reserved_ranges, reserved_names: raw.reserved_names.clone(),
         })
     }
+    check_member_scope(mut b, file_idx, full, raw)
     // Include oneofs and the implicit messages emitted for maps when looking
     // up siblings of nested enum values.
     if raw.nested_enums.len() > 0 {

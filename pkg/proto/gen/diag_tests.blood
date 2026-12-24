@@ -468,3 +468,23 @@ test "default and effective JSON names must each be unique across a message" {
     }
     expect_valid(wrap_field("int32 foo_bar = 1 [json_name = \"a\"]; int32 b = 2 [json_name = \"fooBar\"];"))
 }
+
+test "E04 refuses one name for two members of a message" {
+    let bodies: [str] = [
+        "int32 item = 1; message item {}",
+        "int32 item = 1; enum item { V = 0; }",
+        "oneof item { int32 a = 1; } message item {}",
+        "oneof pick { int32 item = 1; } message item {}",
+        "oneof item { int32 item = 1; }",
+        "oneof a { int32 item = 1; } oneof item { int32 b = 2; }",
+        "map<int32, int32> foo = 1; int32 FooEntry = 2;",
+    ]
+    for body in bodies {
+        let d: Diagnostic = one_diag("e.proto", "syntax = \"proto3\";\npackage p;\nmessage Order { ${body} }\n")
+        assert d.code is Code.BloodNameCollision
+        assert diag_text(d).contains("duplicate protobuf symbol 'p.Order.")
+    }
+    // The same names in different messages stay apart.
+    let ok: SchemaResult = build_one("e.proto", "syntax = \"proto3\";\npackage p;\nmessage Order { int32 item = 1; message Line { message item {} oneof pick { int32 Order = 1; } } }\n")
+    assert ok.diagnostics.len() == 0
+}
