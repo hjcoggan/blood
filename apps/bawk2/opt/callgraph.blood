@@ -198,6 +198,40 @@ priv fn compute_direct_effects(mut ctx: OptCtx, fi: u64) {
     ctx.funcs[fi].reads_rec = reads_rec
 }
 
+/// Resolves each `ArrLen` still carrying uncertain bit `4` in function `fi`: a proven scalar becomes
+/// `length(value)` and a proven array drops the bit. Requires final `SymKind`s (after pass 2).
+priv fn resolve_uncertain_arr_len_func(mut ctx: OptCtx, fi: u64) fails { CompileError } {
+    let out: Vec<IrInst> = []
+    for i in 0..ctx.funcs[fi].insts.len() {
+        let ins: IrInst = ctx.funcs[fi].insts[i]
+        if ins.kind is IrKind.ArrLen && (ins.flags & 4u8) != 0u8 {
+            let ak: u8 = ins.flags & 3u8
+            if ak == ARR_KIND_GLOBAL || ak == ARR_KIND_LOCAL {
+                let sk: SymKind = if ak == ARR_KIND_GLOBAL { ctx.global_kinds[ins.a.to_u64()] } else { ctx.funcs[fi].local_kinds[ins.a.to_u64()] }
+                if sk is SymKind.Scalar {
+                    let load_op: IrKind = if ak == ARR_KIND_GLOBAL { IrKind.LdG } else { IrKind.LdL }
+                    let lv: u32 = fresh_v(mut ctx.funcs[fi], AwkType { bits: AWK_TY_ANY })
+                    out.push(mk_ir(load_op, BANK_V, lv, ins.a, 0u32, ins.line))
+                    let al: u32 = push_arg_list(mut ctx, [lv], ins.line)?
+                    let rv: u32 = fresh_v(mut ctx.funcs[fi], AwkType { bits: AWK_TY_INT })
+                    out.push(mk_ir(IrKind.CallBuiltin, BuiltinFn.Length.bytecode_tag(), rv, al, 0u32, ins.line))
+                    out.push(mk_ir(IrKind.V2I, 0u8, ins.dst, rv, 0u32, ins.line))
+                    continue
+                }
+                if sk is SymKind.Array {
+                    out.push(mk_ir(IrKind.ArrLen, ak, ins.dst, ins.a, 0u32, ins.line))
+                    continue
+                }
+            } else {
+                out.push(mk_ir(IrKind.ArrLen, ak, ins.dst, ins.a, 0u32, ins.line))
+                continue
+            }
+        }
+        out.push(ins)
+    }
+    ctx.funcs[fi].insts = move out
+}
+
 priv fn pass2_callgraph_and_kinds(mut ctx: OptCtx) fails { CompileError } {
     let nf: u64 = ctx.funcs.len()
     for fi in 0..nf {
@@ -319,38 +353,8 @@ priv fn pass2_callgraph_and_kinds(mut ctx: OptCtx) fails { CompileError } {
         ctx.sym_may_be_arr = []
     }
 
-    // Resolve `ArrLen` with uncertain bit `4` if symbol resolved to Scalar or Array.
     for fi in 0..nf {
-        if !ctx.funcs[fi].active { continue }
-        let out: Vec<IrInst> = []
-        for i in 0..ctx.funcs[fi].insts.len() {
-            let ins: IrInst = ctx.funcs[fi].insts[i]
-            if ins.kind is IrKind.ArrLen && (ins.flags & 4u8) != 0u8 {
-                let ak: u8 = ins.flags & 3u8
-                if ak == ARR_KIND_GLOBAL || ak == ARR_KIND_LOCAL {
-                    let sk: SymKind = if ak == ARR_KIND_GLOBAL { ctx.global_kinds[ins.a.to_u64()] } else { ctx.funcs[fi].local_kinds[ins.a.to_u64()] }
-                    if sk is SymKind.Scalar {
-                        let load_op: IrKind = if ak == ARR_KIND_GLOBAL { IrKind.LdG } else { IrKind.LdL }
-                        let lv: u32 = fresh_v(mut ctx.funcs[fi], AwkType { bits: AWK_TY_ANY })
-                        out.push(mk_ir(load_op, BANK_V, lv, ins.a, 0u32, ins.line))
-                        let al: u32 = push_arg_list(mut ctx, [lv], ins.line)?
-                        let rv: u32 = fresh_v(mut ctx.funcs[fi], AwkType { bits: AWK_TY_INT })
-                        out.push(mk_ir(IrKind.CallBuiltin, BuiltinFn.Length.bytecode_tag(), rv, al, 0u32, ins.line))
-                        out.push(mk_ir(IrKind.V2I, 0u8, ins.dst, rv, 0u32, ins.line))
-                        continue
-                    }
-                    if sk is SymKind.Array {
-                        out.push(mk_ir(IrKind.ArrLen, ak, ins.dst, ins.a, 0u32, ins.line))
-                        continue
-                    }
-                } else {
-                    out.push(mk_ir(IrKind.ArrLen, ak, ins.dst, ins.a, 0u32, ins.line))
-                    continue
-                }
-            }
-            out.push(ins)
-        }
-        ctx.funcs[fi].insts = move out
+        if ctx.funcs[fi].active { resolve_uncertain_arr_len_func(mut ctx, fi)? }
     }
 
     // Assign compact array slot indices for global arrays.

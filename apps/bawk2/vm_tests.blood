@@ -2512,3 +2512,18 @@ test "StrPool.try_alloc_swap rejects oversized buffers and preserves empty buffe
     let zeros: Vec<u32> = Vec.filled(pool.refs.len(), 0)
     assert_str_pool_balanced(pool, zeros.view_of(), false)?
 }
+
+test "vm: length(array) counts elements inside a guard-equivalent /literal/ rule" {
+    let cases: [(str, str)] = [
+        ("/ERR/ { split($$0, q); print length(q) }", "3\n2\n"),
+        ("/ERR/ { q[$$2]; print length(q) } END { print length(q) }", "1\n2\n2\n"),
+        ("/ERR/ { n[NR] = 1; if (length(n) > 1) print $$2 }", "b\n"),
+        ("/ERR/ { s = s $$2; print length(s), length(ARGV), length(never) }", "1 1 0\n2 1 0\n"),
+    ]
+    for (src, want) in cases {
+        let (code, out, err) = vt_run_balanced(src, "ERR a x\nskip\nERR b\n", false, false)
+        assert code == 0
+        assert err is .None
+        assert out == want
+    }
+}
