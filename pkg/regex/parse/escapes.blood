@@ -119,7 +119,8 @@ priv fn pat_escape(mut p: Parser, u: Unicode, fold_scalar: bool) -> ClassItem fa
                 if norm == "uppercase" || norm == "upper" { p.has_upper = true }
             }
         }
-        let folded: Set = pat_folded(mut p, s, u)?
+        // PCRE2 changes no other property under `(?i)`, so a case fold must not widen the set.
+        let folded: Set = if p.pcre_mode { s } else { pat_folded(mut p, s, u)? }
         ClassItem { set: if neg { pat_complement(folded) } else { folded }, is_scalar: false }
     } else if p.pcre_mode && (b == 104 || b == 72 || b == 118 || b == 86) {
         if p.flags.unicode { p.ascii_fast = false }

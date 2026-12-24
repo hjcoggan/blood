@@ -2537,3 +2537,14 @@ test "PCRE CRLF end-of-text anchors do not split a trailing CRLF pair" {
     assert pcre_span_eq(compile_pcre("\\r$")?.find("foo\r\n"), 3, 4)
     assert pcre_span_eq(compile_pcre("\\r\\Z")?.find("foo\r\n"), 3, 4)
 }
+
+test "PCRE caseless Lu, Ll and Lt mean Lc, and other properties do not change" {
+    for name in ["Lu", "Ll", "Lt"] {
+        let m: PcreMatcher = compile_pcre("(?i)\\p{$name}")?
+        for s in ["a", "A", "\u{131}", "\u{130}", "\u{fb00}", "\u{1c5}"] { assert m.is_match(s) }
+        assert !m.is_match("1") && !m.is_match("\u{345}")
+        assert !compile_pcre("(?i)\\P{$name}")?.is_match("\u{fb00}")
+    }
+    assert !compile_pcre("(?i)\\p{Mn}")?.is_match("\u{3b9}")
+    assert !compile_pcre("(?i)\\p{Greek}")?.is_match("\u{00b5}")
+}

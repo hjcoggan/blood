@@ -323,7 +323,12 @@ priv fn pat_gc_row_matches(property: str, want: u64) -> bool {
 /// 2-letter codes, matched without regard to case (UAX #44 LM3: `\p{lu}`, `\p{L&}`, `\p{cs}`);
 /// the regular dialect also takes long names, a `gc=`/`General_Category=` prefix, and `Is_`.
 priv fn pat_gc_mask(p: Parser, name: str) -> u64 {
-    if p.pcre_mode { return regex.ucd.gc_mask_fold(name) }
+    if p.pcre_mode {
+        let code: u64 = regex.ucd.gc_mask_fold(name)
+        // PCRE2 10.45 and later: under `(?i)`, `Lu`, `Ll` and `Lt` all mean `Lc`.
+        let cased: u64 = regex.ucd.gc_mask_fold("Lc")
+        return if p.flags.icase && (code == regex.ucd.GC_LU || code == regex.ucd.GC_LT || code == regex.ucd.gc_mask_fold("Ll")) { cased } else { code }
+    }
     let mask: u64 = regex.ucd.gc_mask(name)
     if mask != 0 { mask } else { regex.ucd.gc_mask_long(name) }
 }
