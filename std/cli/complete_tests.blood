@@ -82,7 +82,7 @@ test "bash completion never needs mapfile, which macOS bash 3.2 lacks" {
 }
 
 test "a complete: none option keeps bash's file fallback off the program" {
-    // `--out=<TAB>` never reaches the option's own `case "$prev"` arm, so `-o default` would
+    // The option's own `case "$prev"` arm answers with an empty list, so `-o default` would
     // complete the value with file names the spec explicitly ruled out.
     let s: cli.Spec = cli.root("app", "")
     let _ = cli.arg(
@@ -1138,4 +1138,48 @@ test "sibling and ancestor-default help spellings do not suppress unrelated subc
     assert f.contains("-n '__fish_seen_subcommand_from alpha' -l help -f -d 'Print help'\n")
     assert f.contains("-n '__fish_seen_subcommand_from beta' -s h -l help -f -d 'Print help'\n")
     assert f.contains("-n '__fish_seen_subcommand_from gamma' -s h -l help -f -d 'Print help'\n")
+}
+
+/// [[cli.complete_tests.bash_reply]] for one typed `line`, cut into `words` the way bash cuts it:
+/// bash 4 and later break a word at every `=` and `:`, bash 3.2 (macOS) keeps it whole.
+priv fn bash_reply_line(script: str, line: str, words: Vec<str>) -> str {
+    let src: str = script.clone()
+    src.push("COMP_LINE=${sq(line)}\n")
+    bash_reply(src, words)
+}
+
+test "bash reads --opt=value as one word: it is never a subcommand, nor counted as a positional" {
+    if std.os.target_os() == 2u8 { return }
+    assert have("bash")
+    let sh: str = cli.complete(r3_spec(), cli.Shell.Bash)
+    assert syntax_ok(sh, "bash", "-n")
+    // `--label=read` leaves the root command open, so `write` is still offered and `--input` is not.
+    let split: str = bash_reply_line(sh, "app --label=read ", ["app", "--label", "=", "read", ""])
+    assert split.contains("write") && !split.contains("--input")
+    let whole: str = bash_reply_line(sh, "app --label=read ", ["app", "--label=read", ""])
+    assert whole == split
+    // The value itself completes from the option's own hint, cut (bash 4+) or whole (bash 3.2).
+    assert bash_reply_line(sh, "app read --mode=", ["app", "read", "--mode", "="]) == "csv\njson\n"
+    assert bash_reply_line(sh, "app read --mode=c", ["app", "read", "--mode", "=", "c"]) == "csv\n"
+    assert bash_reply_line(sh, "app read --mode=c", ["app", "read", "--mode=c"]) == "csv\n"
+
+    let s: cli.Spec = cli.root("app", "Deploy.")
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "addr", cli.Kind.One, cli.Attrs { role: cli.ArgRole.Option { long: "addr" }, help: "Host." })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "env", cli.Kind.One, cli.Attrs {
+        role: cli.ArgRole.Positional { value_name: "ENV" },
+        help: "Target env.",
+        choices: ["dev", "prod"],
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "zone", cli.Kind.One, cli.Attrs {
+        role: cli.ArgRole.Positional { value_name: "ZONE" },
+        help: "Target zone.",
+        choices: ["west", "east"],
+    })
+    let b: str = cli.complete(s, cli.Shell.Bash)
+    let first: str = bash_reply_line(b, "app --addr=h:80 ", ["app", "--addr", "=", "h", ":", "80", ""])
+    assert first.contains("dev") && !first.contains("west")
+    let apart: str = bash_reply_line(b, "app --addr h:80 ", ["app", "--addr", "h", ":", "80", ""])
+    assert apart == first
+    let second: str = bash_reply_line(b, "app --addr=h:80 a:b ", ["app", "--addr", "=", "h", ":", "80", "a", ":", "b", ""])
+    assert second.contains("west") && !second.contains("dev")
 }
