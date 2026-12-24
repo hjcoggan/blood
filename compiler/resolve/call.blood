@@ -159,6 +159,26 @@ priv fn fail_msg_call_node(mut c: Ctx, scope: Scope, span: blood.TextSpan, calle
     Option.Some(std.meta.ExprNode.Assert { service: asserts_def, cond: eq_expr })
 }
 
+priv fn assert_eq_call_node(mut c: Ctx, scope: Scope, span: blood.TextSpan, callee: std.meta.Def, args: CallArgs) -> Option<std.meta.ExprNode> fails { blood.Rejected, blood.Unsupported } {
+    let Option.Some(orig_h) = std_binding(c, "test.assert_eq") else { return Option.None }
+    let blood.DefRef.External { slot } = c.d.refs[callee.id] else { return Option.None }
+    if !hash_eq(c.d.slots[slot.to_u64()].target, orig_h) { return Option.None }
+    let Option.Some(tag_h) = std_binding(c, "test.assert_eq_tag") else { return Option.None }
+    let Option.Some(asserts_h) = std_binding(c, "test.Asserts") else { return Option.None }
+    let tag_def = def_ref(mut c, tag_h)
+    let asserts_def = def_ref(mut c, asserts_h)
+    // Reserve parents before children so expression ids stay strictly preorder (parent < child).
+    let eq_expr = reserve_expr_at(mut c, span.lo, span.hi)
+    let tag_call = reserve_expr_at(mut c, span.lo, span.hi)
+    let call_args = expr_args(mut c, scope, args)?
+    fill_expr(mut c, tag_call, std.meta.ExprNode.Call { callee: tag_def, type_args: [], has_member: false, member: "", args: call_args })
+    add_open(mut c, blood.Open.TypeArgs { expr: tag_call.id.to_u32() })
+    let empty_str = reserve_expr_at(mut c, span.lo, span.hi)
+    fill_expr(mut c, empty_str, std.meta.ExprNode.Lit { lit: std.meta.Literal.Str { value: "" } })
+    fill_expr(mut c, eq_expr, std.meta.ExprNode.Binary { op: std.meta.BinOp.Eq, lhs: tag_call, rhs: empty_str })
+    Option.Some(std.meta.ExprNode.Assert { service: asserts_def, cond: eq_expr })
+}
+
 priv fn finish_direct_call(mut c: Ctx, scope: Scope, id: std.meta.Expr, span: blood.TextSpan, callee: std.meta.Def, move member: str, written_name: str, tw: Vec<blood.SurfaceTyId>, args: CallArgs) -> std.meta.ExprNode fails { blood.Rejected, blood.Unsupported } {
     if member == "" && tw.len() == 0 {
         if written_name == "expect" {
@@ -167,6 +187,10 @@ priv fn finish_direct_call(mut c: Ctx, scope: Scope, id: std.meta.Expr, span: bl
             }
         } else if written_name == "fail_msg" || written_name == "assert_msg" {
             if fail_msg_call_node(mut c, scope, span, callee, written_name, args)? is Option.Some(node) {
+                return node
+            }
+        } else if written_name == "assert_eq" {
+            if assert_eq_call_node(mut c, scope, span, callee, args)? is Option.Some(node) {
                 return node
             }
         }

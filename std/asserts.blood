@@ -90,12 +90,25 @@ pub fn std.r#test.assert_eq_str(label: str, got: str, want: str) needs { std.r#t
     }
 }
 
-/// Checks that two values are equal, printing `label` on failure. The bound is `Eq` alone.
-pub fn std.r#test.assert_eq<T: std.Eq>(label: str, got: T, want: T) needs { std.r#test.Asserts } {
+/// Returns `""` when `got` equals `want`, else the framed failure message with `label` and both
+/// values. Direct calls to [[std.test.assert_eq]] desugar to a call-site assert against this
+/// helper, so failures blame the caller's line and print both values.
+pub fn std.r#test.assert_eq_tag<T: std.Eq + std.Show>(label: str, got: T, want: T) -> str needs { std.r#test.Asserts } {
+    if std.Eq.eq(got, want) {
+        ""
+    } else {
+        let body: str = "${label}: got ${got}, want ${want}";
+        std.r#test.fail_msg_tag(body)
+    }
+}
+
+/// Checks that two values are equal, printing `label`, `got` and `want` on failure.
+pub fn std.r#test.assert_eq<T: std.Eq + std.Show>(label: str, got: T, want: T) needs { std.r#test.Asserts } {
     if std.Eq.eq(got, want) {
         assert true
     } else {
-        std.r#test.fail_msg(label)
+        let body: str = "${label}: got ${got}, want ${want}";
+        std.r#test.fail_msg(body)
     }
 }
 

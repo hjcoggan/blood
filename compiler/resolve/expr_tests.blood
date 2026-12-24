@@ -1258,6 +1258,31 @@ priv fn assert_desugared_tag_target(f: Fixture, want_tag: blood.Hash, want_asser
     }
 }
 
+test "resolve std.test.assert_eq desugars to call-site assert against assert_eq_tag" {
+    let std_names: Vec<str> = [
+        "std.test.Asserts",
+        "std.test.assert_eq",
+        "std.test.assert_eq_tag",
+    ]
+    let want = spec_names(std_names)
+    let h_asserts = want.bindings.get_cloned("std.test.Asserts") ?? fail unbound(blood.TextSpan { lo: 0, hi: 0 }, "std.test.Asserts")
+    let h_tag = want.bindings.get_cloned("std.test.assert_eq_tag") ?? fail unbound(blood.TextSpan { lo: 0, hi: 0 }, "std.test.assert_eq_tag")
+
+    let f = expr_fixture("namespace t; fn f(a: str, b: u64, c: u64) { std.test.assert_eq(a, b, c) }", std_names)?
+    assert assert_desugared_tag_target(f, h_tag, h_asserts)
+
+    // Synthetic std without assert_eq_tag stays untouched.
+    let no_tag = expr_fixture("namespace t; fn f(a: str, b: u64, c: u64) { std.test.assert_eq(a, b, c) }", ["std.test.Asserts", "std.test.assert_eq"])?
+    let no_tag_names = spec_names(["std.test.Asserts", "std.test.assert_eq"])
+    let h_only = no_tag_names.bindings.get_cloned("std.test.assert_eq") ?? fail unbound(blood.TextSpan { lo: 0, hi: 0 }, "std.test.assert_eq")
+    assert expect_call_target(no_tag, 0) == Option.Some(h_only)
+
+    // Shadowed t.assert_eq is never hijacked.
+    let own = expr_fixture("namespace t; fn f(a: str, b: u64, c: u64) { assert_eq(a, b, c) }", ["t.assert_eq", "std.test.Asserts", "std.test.assert_eq", "std.test.assert_eq_tag"])?
+    assert expect_call_target(own, 0) != Option.Some(h_only)
+    assert !(own.c.d.exprs[0] is std.meta.ExprNode.Assert)
+}
+
 test "resolve std.test.fail_msg and assert_msg desugar to call-site assert against *_tag" {
     let std_names: Vec<str> = [
         "std.test.Asserts",

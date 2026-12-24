@@ -1,5 +1,18 @@
 namespace std.asserts_tests;
 
+@derive(std.Eq, std.Show)
+priv struct EqShowPair { a: u64 }
+
+test "assert_eq_tag includes label and both values and assert_eq accepts Eq+Show types" {
+    assert std.test.assert_eq_tag("ok", 42u64, 42u64) == ""
+    let miss = std.test.assert_eq_tag("label", "left", "right")
+    assert miss.starts_with("\x1eBLOOD_FAIL_MSG_V1\x1f")
+    assert miss.contains("label") && miss.contains("left") && miss.contains("right")
+    assert std.test.assert_eq_tag("pair", EqShowPair { a: 1u64 }, EqShowPair { a: 1u64 }) == ""
+    std.test.assert_eq("pair ok", EqShowPair { a: 1u64 }, EqShowPair { a: 1u64 })
+    std.test.assert_eq("str ok", "same", "same")
+}
+
 test "assert_msg passing control accepts short, empty, and long messages without failing" {
     std.test.assert_msg(true, "short ok")
     std.test.assert_msg(true, "")
