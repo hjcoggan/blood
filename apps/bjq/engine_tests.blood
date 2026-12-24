@@ -1152,7 +1152,7 @@ test "reduce nesting is O(n) and keeps multi-reference value semantics" {
 }
 
 /// Folds that build one value from `N` items, and what each gives for 2,000 of them.
-priv const FOLDS: [(str, str); 18] = [
+priv const FOLDS: [(str, str); 19] = [
     (r#"reduce range(N) as $i ([]; . + [$i]) | [length, .[0], .[-1]]"#, "[2000,0,1999]"),
     (r#"foreach range(N) as $i ({}; .["k\($i)"] = $i; empty)"#, ""),
     (r#"[foreach range(N) as $i ({}; .["k\($i)"] = $i; length)] | last"#, "2000"),
@@ -1171,6 +1171,8 @@ priv const FOLDS: [(str, str); 18] = [
     (r#"def step($i): "k\($i)" as $k | .[$k] = $i; reduce range(N) as $i ({}; step($i)) | length"#, "2000"),
     (r#"def step($i): (.["k\($i)"] = $i)?; reduce range(N) as $i ({}; step($i)) | length"#, "2000"),
     (r#"def bucket: .a.b; reduce range(N) as $i ({}; (bucket | .["k\($i)"]) = $i) | .a.b | length"#, "2000"),
+    // The value it appends reads the array.
+    ("reduce range(N) as $$i ([0]; . + [.[-1] + 1]) | last", "2000"),
     // Deletes as it goes (holds at most 33 members), so the memory-ratio check won't show a
     // copy; the step budget still catches a non-allocating linear scan or tombstone buildup.
     (r#"def step($i): .["k\($i)"] = $i | if $i >= 32 then del(.["k\($i - 32)"]) else . end; reduce range(N) as $i ({}; step($i)) | length"#, "32"),
@@ -1202,7 +1204,7 @@ test "a fold over twice the items takes twice the memory" {
     }
 }
 
-/// None of the 17 growing folds takes more than 100 million steps over 8,000 items, and the
+/// None of the 18 growing folds takes more than 100 million steps over 8,000 items, and the
 /// deleting fold finishes under 200 million. A fold whose every step searches the other keys takes
 /// over 550 million.
 @budget(max_steps: 250_000_000)
