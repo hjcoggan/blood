@@ -628,13 +628,14 @@ priv fn slurped(mut ctx: Ctx) needs { std.sys.Stdio, QueryHost } fails { Fault }
 /// Commit one top-level array only after its closing bracket. An evaluation
 /// error is local to that document; syntax errors win over any pending result.
 priv fn finish_rows(mut ctx: Ctx) needs { std.sys.Stdio, QueryHost } fails { Fault } {
+    let before = witness(ctx)
     try {
         slurped(mut ctx)?
         ctx.last_failed = false
     } catch {
         err => {
             if !(err.kind is FaultKind.Runtime) { fail err }
-            report_runtime(mut ctx, err)?
+            document_failed(mut ctx, before, err)?
         },
     }
     ctx.slurp_count = 0
@@ -885,13 +886,14 @@ priv fn pump(mut c: Cursor, eof: bool, mut ctx: Ctx) needs { std.sys.Stdio, Quer
                 // jq reports a runtime error per input document and keeps going; the last
                 // document's outcome then decides the exit code. Parse and I/O faults still
                 // end the run.
+                let before = witness(ctx)
                 try {
                     document(mut ctx, doc, try_fast)?
                     ctx.last_failed = false
                 } catch {
                     Fault { kind: FaultKind.Runtime, msg, path } => {
                         ctx.ast.site.line = document_line(mut lines, data, pos)
-                        report_runtime(mut ctx, Fault { kind: FaultKind.Runtime, msg, path })?
+                        document_failed(mut ctx, before, Fault { kind: FaultKind.Runtime, msg, path })?
                     },
                     other => fail other,
                 }
@@ -1096,13 +1098,14 @@ priv fn deliver(mut ctx: Ctx, move v: Value) needs { std.sys.Stdio, QueryHost } 
 }
 
 priv fn deliver_checked(mut ctx: Ctx, move v: Value, shallow: bool) needs { std.sys.Stdio, QueryHost } fails { Fault } {
+    let before = witness(ctx)
     try {
         run_value_checked(mut ctx, move v, shallow)?
         ctx.last_failed = false
     } catch {
         err => {
             if !(err.kind is FaultKind.Runtime) { fail err }
-            report_runtime(mut ctx, err)?
+            document_failed(mut ctx, before, err)?
         },
     }
 }
@@ -1117,9 +1120,22 @@ priv fn report_runtime(mut ctx: Ctx, err: Fault) needs { std.sys.Stdio } fails {
     let text = err.msg[0..end]
     std.sys.Stdio.eprintln("jq: error (at ${at})${note}: ${text}")
     clear_error_values(mut ctx.ast)
-    ctx.produced = false
-    ctx.last_truthy = false
     ctx.last_failed = true
+}
+
+/// What `-e` answers from: whether any value was written, and whether the last one was truthy.
+@derive(Copy)
+priv struct Witness { produced: bool, truthy: bool }
+
+@inline
+priv fn witness(ctx: Ctx) -> Witness { Witness { produced: ctx.produced, truthy: ctx.last_truthy } }
+
+/// Reports one failed document. jq takes `-e`'s witness only from documents that finish, so the
+/// values this one wrote before failing do not count and `before` stands.
+priv fn document_failed(mut ctx: Ctx, before: Witness, err: Fault) needs { std.sys.Stdio } fails { Fault } {
+    report_runtime(mut ctx, err)?
+    ctx.produced = before.produced
+    ctx.last_truthy = before.truthy
 }
 
 /// Feeds one chunk of raw input: complete lines run now, and the unfinished tail waits in `rest`.

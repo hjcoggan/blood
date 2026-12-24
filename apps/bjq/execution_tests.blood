@@ -513,6 +513,16 @@ test "stream input_filename and line stay consistent across chunk splits" {
     }
 }
 
+test "-e keeps an earlier document's witness when input is pulled" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, TestHost } {
+        let chunks: Vec<Vec<u8>> = [std.bytes.of_str("1 2 3\n")]
+        let (scode, sout, _) = cli_chunked_stdin(chunks.view_of(), ["-c", "--stream", "-e", "if .[1] == 2 then error(\"x\") else select(.[1] == 1) end"])?
+        assert scode == 0u8 && sout == "[[],1]\n"
+        let (icode, iout, _) = cli_chunked_stdin(chunks.view_of(), ["-c", "-e", "if . == 2 then error(\"x\") else select(. == 1) | [., input_line_number] end"])?
+        assert icode == 0u8 && iout == "[1,1]\n"
+    }
+}
+
 test "streaming output reformats decimal literals with exponents and tiny fractions" {
     let input = "1e-7\n1.10e2\n0.0000001\n-0.0000000\n1e309\n1e-1000000000\n1.23456789012345678901234567890e20\n"
     let want = "1E-7\n110\n1E-7\n-0E-7\n1E+309\n1E-1000000000\n123456789012345678901.234567890\n"

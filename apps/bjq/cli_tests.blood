@@ -627,6 +627,18 @@ test "a faulting document forgets -e's witness" {
     }
 }
 
+test "a faulting document keeps -e's witness from earlier documents" {
+    provide { std.sys.MemFs } {
+        // Doc 1 made a value, doc 2 faults and doc 3 makes nothing: doc 1 decides.
+        let (tcode, tout, _) = cli_text("1 2 3\n", ["-e", "if . == 2 then error(\"x\") else select(. == 1) end"])?
+        assert tcode == 0u8 && tout == "1\n"
+        let (fcode, fout, _) = cli_text("1 2 3\n", ["-e", "if . == 2 then true, error(\"x\") elif . == 1 then false else empty end"])?
+        assert fcode == 1u8 && fout == "false\ntrue\n"
+        let (rcode, rout, _) = cli_text("1\n2\n3\n", ["-R", "-e", "if . == \"2\" then error(\"x\") else select(. == \"1\") end"])?
+        assert rcode == 0u8 && rout == "\"1\"\n"
+    }
+}
+
 test "stdin dash, -- literal, help/version and exit codes match jq" {
     provide { std.sys.MemFs } {
         let stdin_cli: Cli = parse_vec([".", "-"])?
