@@ -46,6 +46,8 @@ export const CAP_DASH = 16
 export const RUN_BANDED = 8
 export const RUN_CLIP_INDEX = 64
 export const RUN_OVERLAY = 128
+export const RUN_TRIM_CAP = 4
+export const RUN_WRAP_HEIGHT_RATIO = 2.2
 export const NO_CLIP = 0xffffffff
 export const ICON_CLIP_INDEX = 64
 

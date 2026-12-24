@@ -1,6 +1,6 @@
 import {
   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
-  CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
+  CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, RUN_TRIM_CAP, RUN_WRAP_HEIGHT_RATIO, NO_CLIP,
 } from './abi.js'
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -1189,8 +1189,35 @@ export async function renderer(back, fail, overlay = null) {
   return ['Canvas 2D', draw, () => {}]
 }
 
+// Breaks each paragraph at the spaces where it no longer fits `width`, as `emit_wrapped` does natively.
+function wrapText(ink, text, width) {
+  const lines = []
+  for (const paragraph of text.split('\n')) {
+    let line = ''
+    for (const word of paragraph.split(' ')) {
+      const next = line === '' ? word : `${line} ${word}`
+      if (line !== '' && ink.measureText(next).width > width) {
+        lines.push(line)
+        line = word
+      } else line = next
+    }
+    lines.push(line)
+  }
+  return lines
+}
+
+function runPitch(ink, size) {
+  const m = ink.measureText('')
+  const ascent = Number.isFinite(m.fontBoundingBoxAscent) ? m.fontBoundingBoxAscent
+    : (Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : size * 0.8)
+  const descent = Number.isFinite(m.fontBoundingBoxDescent) ? m.fontBoundingBoxDescent
+    : (Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : size * 0.2)
+  const pitch = ascent + descent
+  return Number.isFinite(pitch) && pitch > 0 ? pitch : size * 1.2
+}
+
 function paintRun(ink, r, scale) {
-  const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
+  const { text, face, size, scaleY = 1, align, trimCap, ink: fill, x, y, w, h, bounds, radii } = r
   ink.save()
   try {
     reset2dPaintState(ink)
@@ -1200,7 +1227,26 @@ function paintRun(ink, r, scale) {
     ink.fillStyle = fill
     const tx = x + (align & 3) * w / 2
     const cy = Math.round((y + h / 2) * scale) / scale
-    if (scaleY !== 1) {
+    const wrap = !trimCap && h > size * RUN_WRAP_HEIGHT_RATIO
+    if (wrap) {
+      const lines = wrapText(ink, text, w)
+      const pitch = runPitch(ink, size)
+      const block = lines.length * pitch
+      const top = block <= h ? y + (h - block) / 2 : y
+      if (scaleY !== 1) {
+        ink.translate(0, cy)
+        ink.scale(1, scaleY)
+        lines.forEach((line, i) => {
+          const lineY = top + (i + 0.5) * pitch
+          ink.fillText(line, tx, (lineY - cy) / scaleY)
+        })
+      } else {
+        lines.forEach((line, i) => {
+          const lineY = top + (i + 0.5) * pitch
+          ink.fillText(line, tx, Math.round(lineY * scale) / scale)
+        })
+      }
+    } else if (scaleY !== 1) {
       ink.translate(0, cy)
       ink.scale(1, scaleY)
       ink.fillText(text, tx, 0, w)
@@ -1300,6 +1346,7 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
       face,
       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,
       align: rawAlign & 3,
+      trimCap: (rawAlign & RUN_TRIM_CAP) !== 0,
       overlay: (rawAlign & RUN_OVERLAY) !== 0,
       ink: `rgba(${red},${green},${blue},${alpha / 255})`,
       text: decoder.decode(new Uint8Array(buffer, text + start, length)),

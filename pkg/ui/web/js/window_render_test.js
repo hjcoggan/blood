@@ -6,7 +6,7 @@ import {
   ABI_VERSION, FLAG_RING, FLAG_ANIMATING, FLAG_HAS_DEADLINE, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY,
   CTRL_OVERLAY, ROLE, EV, A11Y, A11Y_FLAG, A11Y_ACT, SURFACE, HEADER, STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY,
   QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH,
-  RUN, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP, CLIP, EDIT_OP,
+  RUN, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, RUN_TRIM_CAP, NO_CLIP, CLIP, EDIT_OP,
 } from './abi.js'
 import { openWindow } from './window.js'
 import { decodeHalf, drawQuads2d, hasOverlayQuads, isSuppressedQuad, labels, readRuns, partitionQuads, renderer } from './render.js'
@@ -298,6 +298,10 @@ function makeFakeCtx() {
     textBaseline: '',
     textAlign: '',
     font: '',
+    measureText(text) {
+      const px = Number((ctx.font.match(/([0-9.]+)px/) ?? [])[1] ?? 12)
+      return { width: String(text).length * px * 0.6, fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 }
+    },
     setLineDash(dash) { ctx.lineDash = [...dash] },
     setTransform() {},
     clearRect(x, y, w, h) { clears.push([x, y, w, h]) },
@@ -358,9 +362,9 @@ function makeFakeCtx() {
         lineDash: [...ctx.lineDash],
       })
     },
-    fillText(text, x, y) {
+    fillText(text, x, y, maxWidth) {
       ops.push({
-        op: 'text', text, x, y,
+        op: 'text', text, x, y, maxWidth,
         globalAlpha: ctx.globalAlpha,
         globalCompositeOperation: ctx.globalCompositeOperation,
         shadowBlur: ctx.shadowBlur,
@@ -685,6 +689,34 @@ function assertRestoredPaint(ctx) {
   const { ctx, ops } = makeFakeCtx()
   labels(ctx, runs, 100, 100, 1)
   assert.deepEqual(ops.map(o => o.text), ['base1', 'base2', 'ov1', 'ov2'])
+}
+
+// 7b. Tall, untrimmed text runs wrap at spaces; trim-cap runs stay single-line with maxWidth.
+{
+  const mkRun = (text, opts = {}) => ({
+    text, face: 0, size: 10, align: opts.align ?? 0, trimCap: opts.trimCap ?? false,
+    overlay: false, ink: '#fff', x: 10, y: 20, w: 60, h: 40, bounds: [0, 0, 200, 200], radii: null, band: 0,
+  })
+  const wrapped = makeFakeCtx()
+  labels(wrapped.ctx, [mkRun('one two three four')], 200, 200, 1)
+  assert.deepEqual(wrapped.ops.map(o => [o.op, o.text, o.y, o.maxWidth]), [
+    ['text', 'one two', 35, undefined],
+    ['text', 'three four', 45, undefined],
+  ])
+  // Centered alignment anchors each line at x + w/2.
+  const centered = makeFakeCtx()
+  labels(centered.ctx, [mkRun('one two three four', { align: 1 })], 200, 200, 1)
+  assert.deepEqual(centered.ops.map(o => [o.text, o.x]), [['one two', 40], ['three four', 40]])
+  // Trim-cap suppresses wrapping and keeps the single-line maxWidth squeeze.
+  const capped = makeFakeCtx()
+  labels(capped.ctx, [mkRun('one two three four', { trimCap: true })], 200, 200, 1)
+  assert.deepEqual(capped.ops.map(o => [o.op, o.text, o.maxWidth]), [['text', 'one two three four', 60]])
+  // Missing fontBoundingBox metrics falls back to a finite pitch rather than NaN baselines.
+  const fallback = makeFakeCtx()
+  fallback.ctx.measureText = text => ({ width: String(text).length * 6 })
+  labels(fallback.ctx, [mkRun('one two three four')], 200, 200, 1)
+  assert.equal(fallback.ops.length, 2)
+  assert.ok(fallback.ops.every(o => Number.isFinite(o.y)))
 }
 
 // 8. bindEditor preserves pre-composition basis revision and uses EDIT_OP.commit on compositionend.
