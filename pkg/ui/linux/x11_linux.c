@@ -1222,6 +1222,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                    // The scene scrolls what is under the last point it knows, and no motion may have come yet.
+                    push_point(s, EV_MOVE, x11_pointer_mods(s, bp->state),
+                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
                 }
