@@ -158,6 +158,20 @@ priv fn pat_escape(mut p: Parser, u: Unicode, fold_scalar: bool) -> ClassItem fa
             s
         }
         ClassItem { set: out_w, is_scalar: false }
+    } else if p.pcre_mode && (b == 'e' || b == 'c' || (b == 'b' && !fold_scalar)) {
+        // PCRE2 `\e` (escape), `\cX` (control character) and, inside `[...]`, `\b` (backspace).
+        let c: u64 = if b == 'e' { 27 } else { 8 }
+        if b == 'c' {
+            let x: u8 = pat_peek(mut p)
+            if p.at >= p.text.len || x < 32 || x > 126 {
+                fail Refused { from, to: p.at, why: "`\\c` needs a printable ASCII character" }
+            }
+            p.at += 1
+            c = ((if x >= 'a' && x <= 'z' { x - 32 } else { x }) ^ 64).to_u64()
+        }
+        pat_note_scalar(mut p, c)
+        if !p.in_neg_class { pat_note_nl(mut p, from, c); pat_note_cr(mut p, from, c); pat_note_nul(mut p, from, c) }
+        ClassItem { set: if fold_scalar { pat_folded(mut p, pat_one(c), u)? } else { pat_one(c) }, is_scalar: true }
     } else if b == 98 || b == 66 || b == 65 || b == 122 || b == 90 || b == 121 || b == 89 || (!p.pcre_mode && (b == 60 || b == 62)) {
         fail Refused { from, to: p.at, why: "this escape is refused; only classes, `$` and `(?!X)` are read" }
     } else if p.pcre_mode && !fold_scalar && b >= 48 && b <= 57 {

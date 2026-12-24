@@ -2537,3 +2537,11 @@ test "PCRE CRLF end-of-text anchors do not split a trailing CRLF pair" {
     assert pcre_span_eq(compile_pcre("\\r$")?.find("foo\r\n"), 3, 4)
     assert pcre_span_eq(compile_pcre("\\r\\Z")?.find("foo\r\n"), 3, 4)
 }
+
+test "PCRE \\e, \\cX and \\b in a class name control characters" {
+    assert pcre_span_eq(compile_pcre("\\e\\[31m")?.find("x\x1b[31m"), 1, 6)
+    assert compile_pcre("^[\\e]$")?.is_match("\x1b")
+    assert compile_pcre("^\\cA\\ca\\c[$")?.is_match("\x01\x01\x1b")
+    assert compile_pcre("^[\\b]$")?.is_match("\x08") && !compile_pcre("[\\b]")?.is_match("b")
+    assert try { let _ = compile_pcre("\\c")?; false } catch { Refused { .. } => true }
+}
