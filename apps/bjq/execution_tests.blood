@@ -475,6 +475,23 @@ priv fn slice_chunk(bytes: [u8], start: u64, end: u64) -> Vec<u8> {
     out
 }
 
+test "input_filename names the last source after its values run out" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, TestHost } {
+        // jq 1.8.2 replaces the name only when it opens the next file.
+        for text in ["1", "1\n"] {
+            let chunks: Vec<Vec<u8>> = [std.bytes.of_str(text)]
+            let (code, out, _) = cli_chunked_stdin(chunks.view_of(), ["-n", "-c", "[inputs] | ., input_filename"])?
+            assert code == 0u8 && out == "[1]\n\"<stdin>\"\n"
+        }
+        let two: Vec<Vec<u8>> = [std.bytes.of_str("1\n2")]
+        let (lcode, lout, _) = cli_chunked_stdin(two.view_of(), ["-n", "-c", "[inputs], input_line_number"])?
+        assert lcode == 0u8 && lout == "[1,2]\n1\n"
+        let one: Vec<Vec<u8>> = [std.bytes.of_str("1")]
+        let (bcode, _, berr) = cli_chunked_stdin(one.view_of(), ["-n", "[inputs] | error(\"x\")"])?
+        assert bcode == 5u8 && berr == "jq: error (at <stdin>:0): x\n"
+    }
+}
+
 test "stream input_filename and line stay consistent across chunk splits" {
     provide { std.sys.MemFs, std.sys.Stdio.Null, TestHost } {
         let want: str = "\"<stdin>\"\n\"<stdin>\"\n\"<stdin>\"\n\"<stdin>\"\n"
