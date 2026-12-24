@@ -245,6 +245,102 @@ test "annotated, later-constrained, and non-literal open calls keep their existi
     assert ulu_status("pub fn leading_dot() {\n    let x = 2.0\n    let _: bool = x == .Nope()\n}") == "rej:dot_call"
 }
 
+test "assigning to an open literal local leaves its type to a later use" {
+    for (body, want) in [
+        ("let a = 1.0\n    if c { a = 2.0 }\n    y / a", "ok"),
+        ("let a = 1.0\n    let b = 2.0\n    a = b\n    y / a", "ok"),
+        ("let a = 1.0\n    a = a.sqrt()\n    y / a", "ok"),
+        ("let a = 1.0\n    while c { a = a.sqrt().sqrt() }\n    y / a", "ok"),
+        ("let a = 1.0\n    let b = 2.0\n    while c { a = b.sqrt(); b = a.sqrt() }\n    y / (a - b)", "ok"),
+        ("let a = 1.0\n    if c { a = return y }\n    y / a", "ok"),
+        ("let s = Slot.empty()\n    s = Slot.empty()\n    s = Slot.Full { v: y }\n    y", "ok"),
+        ("let a = 1.0\n    if c { a = true }\n    y / a", "rej:type_mismatch"),
+        ("let a = 1.0\n    a = 2.0\n    let n: u64 = a\n    y", "rej:type_mismatch"),
+    ] {
+        let got = ulu_status("pub fn f(c: bool, y: f64) -> f64 {\n    $body\n}")
+        assert "$body => $got" == "$body => $want"
+    }
+}
+
+test "a literal beside an open literal local waits for the type of that local" {
+    for (body, want) in [
+        ("let a = 1.0\n    if a == 0.0 { a = 1.0 }\n    y / a", "ok"),
+        ("let a = 1.0\n    let b = 2.0\n    if a == b { a = b + 1.0 }\n    y / (a - b)", "ok"),
+        ("let a = 1.0\n    while a < 10.0 { a = a * 2.0 }\n    y / a", "ok"),
+        ("let a = 1.0\n    if c && 2.0 * 3.0 > a { a = -1.0 }\n    y / a", "ok"),
+        ("let a = 1.0\n    if a == 0.0 { return y }\n    let n: u64 = a\n    y", "rej:type_mismatch"),
+        ("let a = 1\n    if a == 300 { return y }\n    let n: u8 = a\n    y", "rej:literal_out_of_range"),
+        ("let a = 1.0\n    if a == 0.0 { return y }\n    y", "rej:untyped_literal"),
+        ("let a = 1\n    if a == 1.5 { return y }\n    let n: u64 = a\n    y", "rej:untyped_literal"),
+        ("let a = 1.0\n    if a > 2 { return y }\n    y / a", "rej:untyped_literal"),
+    ] {
+        let got = ulu_status("pub fn f(c: bool, y: f64) -> f64 {\n    $body\n}")
+        assert "$body => $got" == "$body => $want"
+    }
+}
+
+test "a literal local that nothing types is refused at its literal with advice for its kind" {
+    let whole = "annotate the binding (`let n: u64 = 0`)"
+    for (body, needle, want) in [
+        ("let a = 1.5\n    if c { a = a.sqrt() }\n    \"v $$a\"", "1.5", UNTYPED_FLOAT_MSG),
+        ("let a = 1.5\n    if c { a = 2.5 }\n    \"v $$a\"", "1.5", UNTYPED_FLOAT_MSG),
+        ("let a = 1.5\n    if c { a = 2.5 }\n    \"\"", "1.5", UNTYPED_FLOAT_MSG),
+        ("let a = 1.5\n    if a > 0.5 { a = 2.5 }\n    \"v $$a\"", "1.5", UNTYPED_FLOAT_MSG),
+        ("let n = 1\n    if c { n = 2 }\n    \"v $$n\"", "1\n", whole),
+        ("let n = -1\n    if c { n = 2 }\n    \"v $$n\"", "-1", blood.UNTYPED_SIGNED_INT_MSG),
+        ("let n = -1\n    \"v $$n\"", "-1", blood.UNTYPED_SIGNED_INT_MSG),
+    ] {
+        let src = "pub fn f(c: bool) -> str {\n    $body\n}"
+        let res = ulu_rejects(src)?
+        let (line, col) = ulu_needle_line_col(src, needle)
+        assert "$body => ${blood.code_name(res.code)}:${res.line}:${res.col}" == "$body => untyped_literal:$line:$col"
+        assert (if res.fix.contains(want) { "ok" } else { "$body => ${res.fix}" }) == "ok"
+    }
+}
+
+test "an assigned open literal local runs at the width its later use names" {
+    let src = """
+namespace app;
+trait Top { fn top(a: Self, b: Self) -> Self; }
+impl Top for f64 { fn top(a: f64, b: f64) -> f64 { if a > b { a } else { b } } }
+impl Top for f32 { fn top(a: f32, b: f32) -> f32 { if a > b { a } else { b } } }
+fn wide(i: u64) -> f64 { if i == 1 { 7.5 } else { 2.5 } }
+fn narrow(i: u64) -> f32 { if i == 1 { 7.5 } else { 2.5 } }
+fn largest(one: f64) -> bool {
+    let hi = 0.0
+    let i = 0u64
+    while i < 3 { hi = hi.top(wide(i)); i += 1 }
+    one / hi == 0.13333333333333333
+}
+fn largest_f32(one: f32) -> bool {
+    let hi = 0.0
+    let i = 0u64
+    while i < 3 { hi = hi.top(narrow(i)); i += 1 }
+    one / hi == 0.13333334
+}
+fn widened(one: f64) -> bool {
+    let lo = 0.0
+    let hi = 0.0
+    if hi == lo { hi = lo + 2.0 }
+    while hi < 10.0 { hi = hi * 2.0 }
+    one / (hi - lo) == 0.0625
+}
+fn last(c: bool, n: u64) -> u64 {
+    let a = 3
+    let b = 5
+    if c { a = b; b = 11 }
+    n + a * 100 + b
+}
+pub fn entry() -> u64 {
+    let ok = largest(1.0) && largest_f32(1.0) && widened(1.0)
+    if ok { last(true, 1000) + last(false, 2000) } else { 0 }
+}
+"""
+    // 1000 + 500 + 11, then 2000 + 300 + 5
+    let got = cci_k2_status(src, "app.entry")
+    assert got == "ok:3816"
+}
+
 test "stage_diags with typed holes preserves unrelated untyped literals and rewrites finalization open-Self" {
     let env = fx_env([], fx_sig([], blood.SigNode.Test { params: [] }))
     let s = fx_state(env)
@@ -708,7 +804,7 @@ test "unconstrained, overflowing, and mismatched untyped literal generic args ke
         ("pub fn f() -> u64 { if min({ let unused = 1; 2 }, 3) > 0 { 1 } else { 0 } }", "2 }, 3", .Some("1u64")),
         ("pub fn f() -> u64 { if apply_cb(1, { => let k = 2; 0 }) == 0 { 1 } else { 0 } }", "1, {", .Some("1u64")),
         ("pub fn f() -> u64 { let _ = apply_cb(1u64, { => let k = 2; 0 }); 0 }", "2; 0", .None),
-        ("pub fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "1) }", .Some(blood.UNTYPED_INT_NEUTRAL_MSG)),
+        ("pub fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break 1u64 } } }", "0) {", .Some("1u64")),
     ]
     for triple in unconstrained_cases {
         let (fn_src, needle, want_hint) = triple

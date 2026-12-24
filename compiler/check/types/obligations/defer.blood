@@ -291,21 +291,18 @@ priv fn elab_reject_open_lit_diag(
 }
 
 /// If `t` still has an unbound `PendingLit` variable at its head (after resolving links and
-/// outer `view` qualifiers), refuse at that literal's site with `Code.UntypedLiteral`, enriching
-/// peer hints when any literal sharing its root originated from an open generic or `Self` slot.
+/// outer `view` qualifiers), refuse at that literal's site with `Code.UntypedLiteral`, its hint
+/// shaped by every literal and operator sharing its root.
 priv fn elab_reject_open_lit_ty(
     env: Env,
     mut s: State,
     t: blood.TyId,
 ) fails { blood.Rejected, blood.Unsupported } {
     let .Some((li, lroot, lty)) = elab_find_open_lit(mut s, t) else { return }
-    let (peers, has_slot_peer, op_ctx) = elab_collect_lit_peers(mut s, s.elab.lits.view_of(), 0, lroot)
-    if has_slot_peer || scalar_ctx_has_hint(op_ctx) {
-        let lit = s.elab.lits[li].lit.clone()
-        let at = s.elab.lits[li].at
-        elab_reject_open_lit_diag(env, mut s, lit, at, lroot, lty, peers.view_of(), op_ctx)?
-    }
-    let _ = elab_zonk_or_reject(mut s, lty, s.elab.lits[li].at, .UntypedLiteral)?
+    let (peers, _, op_ctx) = elab_collect_lit_peers(mut s, s.elab.lits.view_of(), 0, lroot)
+    let lit = s.elab.lits[li].lit.clone()
+    let at = s.elab.lits[li].at
+    elab_reject_open_lit_diag(env, mut s, lit, at, lroot, lty, peers.view_of(), op_ctx)?
 }
 
 /// Whether `root` occurs in any typed hole in `s.holes`.
@@ -505,8 +502,8 @@ priv fn elab_rewrite_open_lit_diag(mut s: State, blames: [PendingLitBlame], move
         if !diag_site_eq(b.call_site, d.site) { continue }
         let .Some(lty) = elab_var_ty(s.elab.inf, b.lit_var) else { return d }
         let .Some(lroot) = elab_open_head_var(mut s, lty) else { return d }
-        if b.diag is .Some(enriched) && !(s.holes.len() > 0 && elab_root_in_holes(mut s, lroot)) {
-            return enriched.clone()
+        if !(s.holes.len() > 0 && elab_root_in_holes(mut s, lroot)) {
+            return if b.diag is .Some(enriched) { enriched.clone() } else { scalar_open_lit_base(b.lit, b.lit_at) }
         }
         return try {
             let _ = elab_zonk_or_reject(mut s, lty, b.lit_at, .UntypedLiteral)?

@@ -230,6 +230,29 @@ pub fn scalar_untyped(env: Env, e: std.meta.Expr) -> bool {
     }
 }
 
+/// Whether `e` is bare literals only and each can take the type that closes `open`: a type opened by
+/// a whole number never closes to a float, nor the reverse, so that literal is refused where it stands.
+priv fn scalar_fits_open(env: Env, mut s: State, e: std.meta.Expr, open: blood.TyId) -> bool {
+    if !scalar_untyped(env, e) { return false }
+    let .Some(root) = elab_open_head_var(mut s, open) else { return false }
+    let ri = blood.Ordinal.index(root)
+    if ri >= s.elab.inf.slots.len() { return false }
+    match s.elab.inf.slots[ri] {
+        .Unbound { kind: .IntLit { .. }, .. } => scalar_literals_are(env, e, false)
+        .Unbound { kind: .FloatLit { .. }, .. } => scalar_literals_are(env, e, true)
+        _ => true
+    }
+}
+
+/// Whether every literal in the untyped expression `e` is a float (`float`), or none is.
+priv fn scalar_literals_are(env: Env, e: std.meta.Expr, float: bool) -> bool {
+    match env.d.exprs[e.id] {
+        .Binary { lhs, rhs, .. } => scalar_literals_are(env, lhs, float) && scalar_literals_are(env, rhs, float)
+        .Lit { lit } => (lit is .Float) == float
+        _ => !float
+    }
+}
+
 pub fn sibling_typed(env: Env, e: std.meta.Expr) -> bool {
     scalar_bare(env, e) || e.id < env.d.exprs.len() && match env.d.exprs[e.id] {
         std.meta.ExprNode.List { items, clause } => items.len() == 0 && clause is Option.None
@@ -404,18 +427,25 @@ pub fn scalar_binary(env: Env, mut s: State, r: Request, op: std.meta.BinOp, lhs
     let a1 = v_operand(mut s, m1, if compares { unview_str(s, first) } else { first })?
     let m2 = v_mark(s)
     let second_peer: Option<std.meta.Expr> = if same_peer { Option.Some(one) } else { Option.None }
-    let second: u32 = match lhs_gap {
-        Option.Some((entry, cont)) => {
-            let saved_at = s.b.at
-            let saved_span = s.b.span
-            s.b.enter(entry)?
-            let out = scalar_expr_in_ctx_mode(env, mut s, r, two, two_hint, two_mode, second_peer, op_ctx)?
-            if !s.b.is_dead() { s.b.end(blood.cfg.Term.Goto { to: cont })? }
-            s.b.at = saved_at
-            s.b.span = saved_span
-            out
+    let saved_open_let = s.elab.in_open_let
+    let second: u32 = {
+        // Beside an open operand (`hi == 0.0` after `let hi = 0.0`) a bare literal waits for that
+        // operand's type, as it does in an open `let`.
+        if first_open && two_hint is .None && scalar_fits_open(env, mut s, two, first_ty) { s.elab.in_open_let = saved_open_let + 1 }
+        defer { s.elab.in_open_let = saved_open_let }
+        match lhs_gap {
+            Option.Some((entry, cont)) => {
+                let saved_at = s.b.at
+                let saved_span = s.b.span
+                s.b.enter(entry)?
+                let out = scalar_expr_in_ctx_mode(env, mut s, r, two, two_hint, two_mode, second_peer, op_ctx)?
+                if !s.b.is_dead() { s.b.end(blood.cfg.Term.Goto { to: cont })? }
+                s.b.at = saved_at
+                s.b.span = saved_span
+                out
+            }
+            .None => scalar_expr_in_ctx_mode(env, mut s, r, two, two_hint, two_mode, second_peer, op_ctx)?
         }
-        .None => scalar_expr_in_ctx_mode(env, mut s, r, two, two_hint, two_mode, second_peer, op_ctx)?
     }
     v_settle_args(env, mut s, [a1, v_carg_at(m2, second, blood.Binder.View)])?
     if !node_open(mut s, second)? { second = refine_operand(env, mut s, second, two)? }
@@ -2914,6 +2944,15 @@ priv fn scalar_open_lit_facts(
     if facts.has_opaque { .None } else { .Some(facts) }
 }
 
+/// The `Code.UntypedLiteral` diagnostic for `v` at `at`, worded for its kind alone.
+priv fn scalar_open_lit_base(v: std.meta.Literal, at: blood.Site) -> blood.Diag {
+    let args: Vec<blood.DiagArg> = match scalar_untyped_lit_msg(v) {
+        .Some(text) => [.Word { text }]
+        .None => []
+    }
+    blood.Diag { code: .UntypedLiteral, site: at, args }
+}
+
 /// Build the `Code.UntypedLiteral` diagnostic at `at` using pre-aggregated `facts`.
 priv fn scalar_open_lit_diag_from_facts(
     env: Env,
@@ -2921,11 +2960,7 @@ priv fn scalar_open_lit_diag_from_facts(
     at: blood.Site,
     facts: Option<ScalarPeerFacts>,
 ) -> blood.Diag {
-    let args: Vec<blood.DiagArg> = match scalar_untyped_lit_msg(v) {
-        .Some(text) => [.Word { text }]
-        .None => []
-    }
-    let base = blood.Diag { code: .UntypedLiteral, site: at, args }
+    let base = scalar_open_lit_base(v, at)
     match facts {
         .Some(f) => scalar_rewrite_from_facts(env, f, base) ?? base
         .None => base

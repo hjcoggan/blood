@@ -426,11 +426,9 @@ priv fn elab_finalize_pass(env: Env, mut s: State) fails { blood.Rejected, blood
             .Some(closed) => closed
             .None => {
                 if elab_open_head_var(mut s, lty) is .Some(lroot) {
-                    let (peers, has_slot_peer, op_ctx) = elab_collect_lit_peers(mut s, lits.view_of(), i, lroot)
-                    if has_slot_peer || scalar_ctx_has_hint(op_ctx) {
-                        let lit = std.mem.replace(mut lits[i].lit, .Unit)
-                        elab_reject_open_lit_diag(env, mut s, lit, lits[i].at, lroot, lty, peers.view_of(), op_ctx)?
-                    }
+                    let (peers, _, op_ctx) = elab_collect_lit_peers(mut s, lits.view_of(), i, lroot)
+                    let lit = std.mem.replace(mut lits[i].lit, .Unit)
+                    elab_reject_open_lit_diag(env, mut s, lit, lits[i].at, lroot, lty, peers.view_of(), op_ctx)?
                 }
                 elab_zonk_or_reject(mut s, lty, lits[i].at, .UntypedLiteral)?
             }

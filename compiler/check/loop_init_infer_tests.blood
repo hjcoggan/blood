@@ -167,9 +167,9 @@ test "loop init inference: seal parity, bidirectional literals, explicit annotat
         ("fn f() -> u64 { loop (i = 0) { break i } }", "ok"),
         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(1) } else { break i } } }", "ok"),
         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1u64) } else { break i } } }", "ok"),
-        // Matches `let i = 0; i == 10` / `let i = 0; i = i + 1`: scalar_binary does not pair an open local with an unsuffixed literal.
-        ("fn f() -> u64 { loop (i = 0) { if i == 10 { break i } else { continue(i + 1) } } }", "rej:untyped_literal"),
-        ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "rej:untyped_literal"),
+        // Matches `let i = 0; i == 10` / `let i = 0; i = i + 1`: an unsuffixed literal waits for the type of the open local beside it.
+        ("fn f() -> u64 { loop (i = 0) { if i == 10 { break i } else { continue(i + 1) } } }", "ok"),
+        ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "ok"),
         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(1u64) } else { break 0u64 } } }", "ok"),
         ("fn f(xs: [u32]) -> u32 { loop (i = 0, acc = 0u32) { if i == xs.len { break acc } else { continue(i + 1, acc + xs[i]) } } }", "ok"),
         ("fn f() -> u64 { let n = 0; loop (i = n) { if i == 5u64 { break i } else { continue(i + 1) } } }", "ok"),

@@ -23,8 +23,11 @@ pub fn assign(env: Env, mut s: State, r: Request, place: std.meta.Expr, value: s
     let unit = ty(mut s, blood.TyNode.Unit, site(r.expr))?
     match p {
         AssignTarget.Place { node } => {
-            let want = known_ty(mut s, node, site(place))?
-            let Option.Some(src) = v_value_as(env, mut s, n, want)? else { return v_dead(mut s, unit, r.expr) }
+            let want = node_ty(mut s, node)?
+            // The join made both sides one type. While that type is open there is nothing to coerce,
+            // and a later use closes it for both, as it does for an open `let` and its value.
+            let taken = if ty_open(mut s, want) { v_value(env, mut s, n)? } else { v_value_as(env, mut s, n, want)? }
+            let Option.Some(src) = taken else { return v_dead(mut s, unit, r.expr) }
             let Option.Some(dst) = v_place_of(env, mut s, node, VForming.Hold)? else { return v_dead(mut s, unit, r.expr) }
             let _ = v_emit(mut s, r.expr, blood.cfg.Op.Fill { dst, src })?
             v_unit(mut s, unit, r.expr)?
