@@ -544,12 +544,63 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
     s->ptr_x = wl_fixed_to_double(x) / us;
     s->ptr_y = wl_fixed_to_double(y) / us;
 }
+// Momentum after a touchpad swipe: the speed at the lift decays as it does on macOS and iOS.
+#define WL_FLING_WINDOW_MS 100u     // the samples that give the speed at the lift
+#define WL_FLING_MIN       50.0     // points a second
+#define WL_FLING_MAX       8000.0
+#define WL_FLING_DECAY     2.0      // per second
+
+static void push_scroll(LinuxShell *s, double dy, uint32_t phase, uint32_t momentum) {
+    uint32_t mods = xkb_mods(s->xkb_st) | (phase << UI_WHEEL_PHASE_SHIFT) | (momentum << UI_WHEEL_MOMENTUM_SHIFT);
+    if (phase != UI_WHEEL_PHASE_NONE || momentum != UI_WHEEL_PHASE_NONE) mods |= UI_WHEEL_PRECISE;
+    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods, .b = clamp_fp16(dy), .t_ns = mono_ns() });
+}
+
+static void fling_stop(LinuxShell *s) {
+    if (s->fling_v == 0.0) return;
+    s->fling_v = 0.0;
+    push_scroll(s, 0.0, UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_ENDED);
+}
+
+UI_LINUX_INTERNAL void wayland_fling_step(LinuxShell *s, uint64_t now) {
+    if (s->fling_v == 0.0 || now < s->fling_ns + WL_FLING_STEP_NS) return;
+    double keep = exp(-WL_FLING_DECAY * (double)(now - s->fling_ns) * 1e-9);
+    s->fling_ns = now;
+    push_scroll(s, s->fling_v * (1.0 - keep) / WL_FLING_DECAY, UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_CHANGED);
+    s->fling_v *= keep;
+    if (fabs(s->fling_v) < 1.0) fling_stop(s);
+}
+
+// Points a second at the lift, or 0 when the finger rested before it.
+static double swipe_speed(const LinuxShell *s, uint32_t lift_ms) {
+    if (s->swipe_n < 2u) return 0.0;
+    uint32_t have = s->swipe_n < WL_SWIPE_SAMPLES ? s->swipe_n : WL_SWIPE_SAMPLES;
+    uint32_t last = s->swipe_ms[(s->swipe_n - 1u) % WL_SWIPE_SAMPLES], first = last;
+    if (lift_ms - last >= WL_FLING_WINDOW_MS) return 0.0;
+    double sum = 0.0, oldest = 0.0;
+    for (uint32_t i = 1u; i <= have; i++) {
+        uint32_t at = (s->swipe_n - i) % WL_SWIPE_SAMPLES;
+        if (last - s->swipe_ms[at] > WL_FLING_WINDOW_MS) break;
+        first = s->swipe_ms[at];
+        oldest = s->swipe_dy[at];
+        sum += oldest;
+    }
+    if (first == last) return 0.0;
+    // The oldest sample is movement up to its time, so it is not part of the span.
+    double v = (sum - oldest) * 1000.0 / (double)(last - first);
+    if (fabs(v) < WL_FLING_MIN) return 0.0;
+    return fmin(fmax(v, -WL_FLING_MAX), WL_FLING_MAX);
+}
+
 // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
 // not while the button is down, when the move would drag what it holds there.
 static void pointer_left(LinuxShell *s) {
     bool dragging = s->ptr_down;
     s->ptr_inside = false;
     s->ptr_down = false;
+    // No lift follows a pointer that has left, and its momentum has no target.
+    s->swiping = false;
+    fling_stop(s);
     if (!dragging) push_point(s, EV_MOVE, xkb_mods(s->xkb_st), -1.0, -1.0);
 }
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) {
@@ -571,6 +622,8 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
     (void)p; (void)t;
     LinuxShell *s = d;
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+    // A press stops what coasts under the pointer.
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) fling_stop(s);
     if (button == 0x110u) {
         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
@@ -578,18 +631,39 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
 }
 // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
-    (void)p; (void)t;
+    (void)p;
     LinuxShell *s = d;
     if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
     double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
+    fling_stop(s);
+    uint32_t phase = UI_WHEEL_PHASE_NONE;
+    if (s->axis_finger) {
+        phase = s->swiping ? UI_WHEEL_PHASE_CHANGED : UI_WHEEL_PHASE_BEGAN;
+        if (!s->swiping) s->swipe_n = 0u;
+        s->swipe_ms[s->swipe_n % WL_SWIPE_SAMPLES] = t;
+        s->swipe_dy[s->swipe_n % WL_SWIPE_SAMPLES] = dy;
+        s->swipe_n++;
+    }
+    s->swiping = s->axis_finger;
+    push_scroll(s, dy, phase, UI_WHEEL_PHASE_NONE);
 }
 static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
 static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
     (void)p;
     ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+    ((LinuxShell *)d)->axis_finger = source == WL_POINTER_AXIS_SOURCE_FINGER;
 }
-static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
+static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) {
+    (void)p;
+    LinuxShell *s = d;
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !s->swiping) return;
+    s->swiping = false;
+    push_scroll(s, 0.0, UI_WHEEL_PHASE_ENDED, UI_WHEEL_PHASE_NONE);
+    s->fling_v = swipe_speed(s, t);
+    if (s->fling_v == 0.0) return;
+    s->fling_ns = mono_ns();
+    push_scroll(s, 0.0, UI_WHEEL_PHASE_NONE, UI_WHEEL_PHASE_BEGAN);
+}
 static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
 static const struct wl_pointer_listener ptr_l = {
     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,

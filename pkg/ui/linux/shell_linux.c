@@ -1214,6 +1214,10 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
             int t = ms_until(s->rep_next_ns, now);
             if (t < timeout) timeout = t;
         }
+        if (s->fling_v != 0.0) {
+            int t = ms_until(s->fling_ns + WL_FLING_STEP_NS, now);
+            if (t < timeout) timeout = t;
+        }
         if (s->dead) {
             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
             (void)ui_linux_poll_fds(s, host, NULL, timeout);
@@ -1234,6 +1238,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
         }
     }
     now = mono_ns();
+    if (!s->dead && s->kind == UI_SURFACE_WAYLAND) wayland_fling_step(s, now);
     // A repeat queued behind waiting input could keep the inbox from emptying, hiding the key's release.
     if (s->rep_active && inbox_empty && now >= s->rep_next_ns) {
         if (s->rep_rate <= 0) {

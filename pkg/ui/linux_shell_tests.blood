@@ -6352,3 +6352,44 @@ int main(void) {
         assert ran.status is .Code(0)
     }
 }
+
+test "a Wayland touchpad swipe carries on with momentum after the lift and a press stops it" {
+    if std.os.target_os() != 0 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let probe: str = r##"#include "pkg/ui/linux/shell_linux.c"
+#include <assert.h>
+
+void ui_gpu_resize(UiGpu *, uint32_t, uint32_t, float) {}
+
+static LinuxShell s = { .kind = UI_SURFACE_WAYLAND, .w_pt = 600u, .h_pt = 400u, .scale = 1.0f, .wake_fds = { -1, -1 } };
+
+static uint32_t momentum(void) {
+    return (s.inbox[s.tail - 1u].mods & UI_WHEEL_MOMENTUM_MASK) >> UI_WHEEL_MOMENTUM_SHIFT;
+}
+
+// Five events 16 ms apart, 10 units each, and a lift 'rest' ms after the last one.
+static void swipe(uint32_t start, uint32_t rest) {
+    ptr_l.axis_source(&s, NULL, WL_POINTER_AXIS_SOURCE_FINGER);
+    for (uint32_t i = 0; i < 5u; i++) ptr_l.axis(&s, NULL, start + 16u * i, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(10));
+    ptr_l.axis_stop(&s, NULL, start + 64u + rest, WL_POINTER_AXIS_VERTICAL_SCROLL);
+}
+
+int main(void) {
+    pthread_mutex_init(&s.mu, NULL);
+    ui_shell_core_init(&s.core, true);
+    swipe(1000u, 16u);
+    assert(s.inbox[s.tail - 1u].kind == EV_SCROLL && momentum() == UI_WHEEL_PHASE_BEGAN);
+    wayland_fling_step(&s, s.fling_ns + 16000000uLL);
+    assert(momentum() == UI_WHEEL_PHASE_CHANGED && s.inbox[s.tail - 1u].b < 0);
+    ptr_l.button(&s, NULL, 1u, 1200u, 0x110u, WL_POINTER_BUTTON_STATE_PRESSED);
+    assert(s.fling_v == 0.0);
+
+    // A finger that rested before the lift does not coast.
+    swipe(2000u, 300u);
+    assert(s.fling_v == 0.0);
+    return 0;
+}
+"##
+        assert run_wayland_probe(probe)?
+    }
+}

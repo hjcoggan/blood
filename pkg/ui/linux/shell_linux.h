@@ -98,6 +98,9 @@ typedef struct LinuxPosts {
     uint64_t  quit_pending_ns;
 } LinuxPosts;
 
+#define WL_SWIPE_SAMPLES  8u
+#define WL_FLING_STEP_NS  8000000uLL
+
 typedef struct LinuxShell {
     UiSurfaceKind kind;
     UiGpu        *gpu;
@@ -184,6 +187,14 @@ typedef struct LinuxShell {
     bool                  acked_full; // the last acked configure was fullscreen
     double                ptr_x, ptr_y;
     bool                  axis_fine;
+    // A swipe on a touchpad and the momentum after its lift, which Wayland leaves to the client.
+    bool                  axis_finger;
+    bool                  swiping;
+    uint32_t              swipe_ms[WL_SWIPE_SAMPLES];
+    double                swipe_dy[WL_SWIPE_SAMPLES];
+    uint32_t              swipe_n;     // samples of this swipe so far
+    double                fling_v;     // points a second; 0 when nothing coasts
+    uint64_t              fling_ns;    // the last step of the momentum
 
     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
     struct xkb_context   *xkb_ctx;
@@ -285,6 +296,7 @@ static inline void ui_linux_scrub(uint8_t *buf, size_t len) {
 
 // Core dispatcher helpers (shell_linux.c).
 UI_LINUX_INTERNAL uint64_t mono_ns(void);
+UI_LINUX_INTERNAL void     wayland_fling_step(LinuxShell *s, uint64_t now);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL bool     ui_linux_push_locked(LinuxShell *s, HostEvent ev);
 #endif
