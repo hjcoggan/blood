@@ -82,31 +82,7 @@ priv fn ffi_take_inner(mut st: FfiWatch) -> Option<watch.Watch> {
 /// Clones the handle's `Shared` state box under a brief scoped borrow, retrying only while another
 /// caller holds the transient `BUSY` lease for its own clone.
 priv fn ffi_share(handle: u64) -> Option<std.sync.Shared<std.sync.Mutex<FfiWatch>>> needs { std.sys.Clock } {
-    if handle == 0u64 { return .None }
-    loop (spins: u64 = 0u64) {
-        match std.hot.try_with_box<
-            std.sync.Shared<std.sync.Mutex<FfiWatch>>,
-            std.sync.Shared<std.sync.Mutex<FfiWatch>>,
-        >(handle, |s: std.sync.Shared<std.sync.Mutex<FfiWatch>>| -> std.sync.Shared<std.sync.Mutex<FfiWatch>> {
-            s.share()
-        }) {
-            .Some(s) => return .Some(move s),
-            .None => match std.hot.try_box_lease<std.sync.Shared<std.sync.Mutex<FfiWatch>>>(handle, FFI_WATCH_KEY) {
-                .Claimed { value: pair } => {
-                    let (lease, s) = move pair
-                    let copy: std.sync.Shared<std.sync.Mutex<FfiWatch>> = s.share()
-                    std.hot.box_restore(move lease, move s)
-                    return .Some(move copy)
-                },
-                .Invalid => return .None,
-                .Busy => {
-                    if spins >= FFI_BUSY_MAX_RETRIES { return .None }
-                    ffi_backoff(spins)
-                    continue(spins + 1u64)
-                },
-            },
-        }
-    }
+    std.hot.try_box_shared_clone<std.sync.Mutex<FfiWatch>>(handle)
 }
 
 /// Moves the `Watch` and its partial wire bytes out of `state` if open and idle, returning `None`

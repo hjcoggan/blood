@@ -32,6 +32,8 @@
 ///   frame, and a `fn`'s code pointer names the image that built it).
 /// - `box_new_shared<T: std.Portable + std.Storable>` creates a cross-thread handle any thread may claim
 ///   exclusively one at a time via atomic `IDLE -> BUSY -> TAKEN` transitions.
+/// - `box_new_shared_readable<T: std.Portable + std.Shareable>` stores a `Shared<T>` so concurrent
+///   readers can use `try_with_box_shared` / `try_box_shared_clone` without taking the slot busy.
 /// - `try_with_box` / `try_with_box_mut` / `try_box_into_inner` / `try_box_drop` return
 ///   `Option.None` / `false` cleanly instead of trapping, suitable for C-ABI entry points.
 /// - `try_box_take` / `try_box_put` are the non-trapping take/put pair for an entry point that
@@ -88,6 +90,7 @@ pub const HOT_SLOT_OWNER_OFF: u64 = 40u64;
 pub const HOT_LEASE_UNWIND_SKIP: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
 
 priv fn hot_check(ok: bool) requires ok {}
+priv fn hot_never<T: ?Discard>() -> T { loop { break hot_never<T>() } }
 
 priv fn hot_type_id_lo<T: ?Discard>() -> u64 = @intrinsic("type_id_lo");
 priv fn hot_type_id_hi<T: ?Discard>() -> u64 = @intrinsic("type_id_hi");
@@ -227,6 +230,48 @@ pub fn try_box_new_shared_with_key<T: std.Portable + std.Storable + ?Discard>(mo
         return Result<u64, T>.Err(value)
     }
     box_alloc_and_publish_tag<T>(move value, true, (key.tag_lo, key.tag_hi))
+}
+
+priv const HOT_SHARED_READ_MAX_SPINS: u64 = 20_000u64
+
+priv fn hot_shared_read_backoff(spins: u64) needs { std.sys.Clock } {
+    if spins < 64u64 {
+        let _ = std.u64.black_box(spins)
+    } else {
+        std.sys.Clock.sleep(std.time.nanos(50_000u64))
+    }
+}
+
+/// Non-trapping constructor for a cross-thread immutable hot box: stores `T` inside a
+/// `std.sync.Shared<T>` so any thread can borrow it concurrently through
+/// [[try_with_box_shared]] or clone the handle with [[try_box_shared_clone]]. A full slot table
+/// or refused cell allocation answers `.Err` with the unconsumed `T` instead of trapping.
+@overflow(trap)
+pub fn try_box_new_shared_readable<T: std.Portable + std.Shareable>(move value: T) -> Result<u64, T> {
+    let shared = std.sync.Shared.new<T>(move value)
+    match try_box_new_shared<std.sync.Shared<T>>(move shared) {
+        .Ok(handle) => Result<u64, T>.Ok(handle),
+        .Err(shared) => match std.sync.Shared.try_unwrap<T>(move shared) {
+            .Ok(unwrapped) => Result<u64, T>.Err(move unwrapped),
+            .Err(shared) => {
+                std.sync.Shared.release<T>(move shared)
+                hot_check(false)
+                Result<u64, T>.Err(hot_never<T>())
+            },
+        },
+    }
+}
+
+/// Trapping counterpart to [[try_box_new_shared_readable]].
+@overflow(trap)
+pub fn box_new_shared_readable<T: std.Portable + std.Shareable>(move value: T) -> u64 {
+    match try_box_new_shared_readable<T>(move value) {
+        .Ok(handle) => handle,
+        .Err(_) => {
+            hot_check(false)
+            0u64
+        },
+    }
 }
 
 /// Move the value out without copying. Pair immediately with `defer box_put(raw, move value)`,
@@ -608,6 +653,69 @@ pub fn try_with_box_mut<T: std.Storable + ?Discard, R: ?Discard>(raw: u64, f: |m
         },
         .Invalid => Option<R>.None,
         .Busy => Option<R>.None,
+    }
+}
+
+/// Clone the `std.sync.Shared<T>` stored in a [[box_new_shared_readable]] handle. The slot is
+/// leased only for the atomic reference-count increment and restored before returning, so
+/// concurrent readers do not hold the box busy. Returns `None` for invalid/stale/wrong-type
+/// handles or persistent contention; the caller owns the returned handle and must release it.
+pub fn try_box_shared_clone<T: std.Portable + std.Shareable + ?Discard>(raw: u64) -> Option<std.sync.Shared<T>> needs { std.sys.Clock } {
+    if raw == 0u64 { return Option<std.sync.Shared<T>>.None }
+    let key = box_key<std.sync.Shared<T>>()
+    loop (spins: u64 = 0u64) {
+        match try_box_lease<std.sync.Shared<T>>(raw, key) {
+            .Claimed { value: pair } => {
+                let (lease, s) = move pair
+                let copy = std.sync.Shared.share<T>(s)
+                box_restore<std.sync.Shared<T>>(move lease, move s)
+                return Option<std.sync.Shared<T>>.Some(move copy)
+            },
+            .Invalid => return Option<std.sync.Shared<T>>.None,
+            .Busy => {
+                if spins >= HOT_SHARED_READ_MAX_SPINS { return Option<std.sync.Shared<T>>.None }
+                hot_shared_read_backoff(spins)
+                continue(spins + 1u64)
+            },
+        }
+    }
+}
+
+/// Single-attempt read borrow for a [[box_new_shared_readable]] handle without a clock capability.
+@inline
+pub fn try_with_box_shared_once<T: std.Portable + std.Shareable, R: ?Discard>(
+    raw: u64, f: |T| -> R from { f },
+) -> Option<R> {
+    if raw == 0u64 { return Option<R>.None }
+    let key = box_key<std.sync.Shared<T>>()
+    match try_box_lease<std.sync.Shared<T>>(raw, key) {
+        .Claimed { value: pair } => {
+            let (lease, s) = move pair
+            let copy = std.sync.Shared.share<T>(s)
+            box_restore<std.sync.Shared<T>>(move lease, move s)
+            let result = std.sync.Shared.with<T, R>(copy, |x: T| -> R { f(x) })
+            std.sync.Shared.release<T>(move copy)
+            Option<R>.Some(move result)
+        },
+        .Invalid => Option<R>.None,
+        .Busy => Option<R>.None,
+    }
+}
+
+/// Concurrent read-only borrow of a [[box_new_shared_readable]] handle. Clones the internal
+/// `Shared<T>` under a brief lease, restores the slot, then runs `f` on the shared payload;
+/// multiple readers proceed concurrently, retrying transient `Busy` leases.
+@inline
+pub fn try_with_box_shared<T: std.Portable + std.Shareable, R: ?Discard>(
+    raw: u64, f: |T| -> R from { f },
+) -> Option<R> needs { std.sys.Clock } {
+    match try_box_shared_clone<T>(raw) {
+        .Some(copy) => {
+            let result = std.sync.Shared.with<T, R>(copy, |x: T| -> R { f(x) })
+            std.sync.Shared.release<T>(move copy)
+            Option<R>.Some(move result)
+        },
+        .None => Option<R>.None,
     }
 }
 

@@ -619,6 +619,83 @@ test "box_new_shared allows exclusive cross-thread borrows with zero races or lo
 }
 
 @derive(Copy)
+priv struct SharedReadJob {
+    handle: u64,
+    rounds: u64,
+}
+
+priv fn shared_read_worker(job: SharedReadJob) -> u64 needs { std.sys.Clock } {
+    let hits: u64 = 0u64;
+    let r: u64 = 0u64;
+    while r < job.rounds {
+        match try_with_box_shared<u64, bool>(job.handle, |x: u64| -> bool { x == 42u64 }) {
+            Option.Some(ok) => {
+                if !ok { return 0xDEAD_0000u64 }
+                hits = hits + 1u64;
+            },
+            Option.None => return 0xDEAD_0000u64,
+        };
+        r = r + 1u64;
+    };
+    hits
+}
+
+test "box_new_shared_readable allows concurrent readers and outlives hot-box drop through clones" {
+    let h: u64 = box_new_shared_readable<u64>(42u64);
+    assert try_with_box_shared_once<u64, u64>(h, |x: u64| -> u64 { x }) is Option.Some(42u64);
+    let job = SharedReadJob { handle: h, rounds: 80u64 };
+    let items: Vec<SharedReadJob> = [
+        job, job, job, job, job, job, job, job,
+        job, job, job, job, job, job, job, job,
+    ];
+    let hits: Vec<u64> = provide { Arena, std.tasks.Tasks = std.rt.OffPoolTasks, std.sys.Clock.Live } {
+        std.tasks.par_map(items.view_of(), shared_read_worker)
+    };
+    let total: u64 = 0u64;
+    for n in hits {
+        assert n != 0xDEAD_0000u64;
+        total = total + n;
+    };
+    assert total == 16u64 * 80u64;
+    let copy: std.sync.Shared<u64> = provide { std.sys.Clock.Live } {
+        match try_box_shared_clone<u64>(h) {
+            .Some(c) => c,
+            .None => { assert false; return },
+        }
+    };
+    assert std.sync.Shared.with<u64, u64>(copy, |x: u64| -> u64 { x }) == 42u64;
+    match try_box_into_inner<std.sync.Shared<u64>>(h) {
+        Option.Some(s) => std.sync.Shared.release<u64>(move s),
+        Option.None => assert false,
+    };
+    assert std.sync.Shared.with<u64, u64>(copy, |x: u64| -> u64 { x }) == 42u64;
+    std.sync.Shared.release<u64>(move copy);
+    assert try_with_box_shared_once<u64, u64>(h, |x: u64| -> u64 { x }) is Option.None;
+}
+
+test "try_box_new_shared_readable round-trips and invalid/wrong-type handles return None" {
+    let h: u64 = match try_box_new_shared_readable<u64>(7u64) {
+        .Ok(handle) => handle,
+        .Err(_) => { assert false; return },
+    };
+    assert try_with_box_shared_once<u64, u64>(0u64, |x: u64| -> u64 { x }) is Option.None;
+    assert try_with_box_shared_once<u64, u64>(0xDEAD_BEEF_CAFE_0000u64, |x: u64| -> u64 { x }) is Option.None;
+    assert try_with_box_shared_once<i64, i64>(h, |x: i64| -> i64 { x }) is Option.None;
+    assert try_with_box_shared_once<u64, u64>(h, |x: u64| -> u64 { x + 1u64 }) is Option.Some(8u64);
+    let inner: Option<std.sync.Shared<u64>> = try_box_into_inner<std.sync.Shared<u64>>(h);
+    match inner {
+        Option.Some(s) => match std.sync.Shared.try_unwrap<u64>(move s) {
+            .Ok(v) => assert v == 7u64,
+            .Err(s) => {
+                std.sync.Shared.release<u64>(move s)
+                assert false
+            },
+        },
+        Option.None => assert false,
+    };
+}
+
+@derive(Copy)
 priv struct SharedDropRaceJob { handle: u64, is_dropper: bool }
 
 priv fn race_drop_worker(job: SharedDropRaceJob) -> u64 {
