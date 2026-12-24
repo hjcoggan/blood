@@ -4031,3 +4031,23 @@ test "seeded split stdin reads match unsplit stdin and run_vm_bytes across arbit
         }
     }
 }
+
+test "r, R, w, and W open file names that are not UTF-8" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.write_os(std.path.OsPath.from_bytes(b"/in\xe9"), ['h', 'i', '\n'])?
+        std.sys.write_text("/ok", "ok\n")?
+        // Each script, and what it prints.
+        let runs: [(std.bytes.Bytes, str)] = [
+            (bytes_own(b"r /in\xe9"), "ok\nhi\n"),
+            (bytes_own(b"R /in\xe9"), "ok\nhi\n"),
+            (bytes_own(b"w /out\xe9\nW /out\xe8\ns/ok/no/w /out\xe7"), "no\n"),
+            (bytes_own(b"r /out\xe9\nr /out\xe8\nr /out\xe7\nr /out\xef\xbf\xbd"), "ok\nok\nok\nno\n"),
+        ]
+        for (script, want) in runs {
+            let (code, out, err) = exec_raw_in_fs([script.clone(), bytes_own(b"/ok")], "")?
+            assert code == 0
+            assert out == want
+            assert err == ""
+        }
+    }
+}
