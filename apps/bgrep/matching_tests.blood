@@ -419,6 +419,15 @@ pub fn regex_scan_flags(s: str, p: str, flags: MatchFlags) -> Scan fails { regex
     scan_block(data.view_of(), o, e, none, flags.spans)?
 }
 
+test "case-insensitive class set hints use the folded analysis" {
+    let data: str = "a\nA\nb\nB\n"
+    let short: Options = argv_opts(["-i", "[ab&&Ab]"])?
+    assert whole_out(data, short)? == "a.txt:1:a\na.txt:2:A\na.txt:3:b\na.txt:4:B\n"
+    let inline: Options = argv_opts(["(?i)[ab&&Ab]"])?
+    assert whole_out(data, inline)? == "a.txt:1:a\na.txt:2:A\na.txt:3:b\na.txt:4:B\n"
+    assert whole_out("a\n", short)? == "a.txt:1:a\n"
+}
+
 test "-i folds the required-literal filter too" {
     let o: Options = Options.new()
     o.query = "fn main\\(req\\)"
