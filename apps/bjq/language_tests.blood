@@ -1045,6 +1045,25 @@ priv const SEQ: [(str, str); 22] = [
 ]
 test "range, transpose, combinations and bsearch match jq" { check_null(SEQ)? }
 
+test "a path step can follow `?` on any term" {
+    check_eval([
+        ("capture(\"(?<y>[0-9]+)-\")?.y", "\"2026-12\"", "\"2026\""),
+        ("fromjson?.a", "\"{\\\"a\\\":1}\"", "1"),
+        ("[fromjson?[]]", "\"[1,2]\"", "[1,2]"),
+        ("(.a)?.b", "{\"a\":{\"b\":1}}", "1"),
+        (".a??.b", "{\"a\":{\"b\":1}}", "1"),
+        ("first? [0]", "[[7]]", "7"),
+        ("map(. + 1)?[1:]", "[1,2]", "[3]"),
+        (". as $$x | $$x?.a?.b", "{\"a\":{\"b\":2}}", "2"),
+        ("[path((.a)?.b)]", "null", "[[\"a\",\"b\"]]"),
+        ("(.a | first)?.b = 1", "{\"a\":[null]}", "{\"a\":[{\"b\":1}]}"),
+        (".?.a", "{\"a\":1}", "1"),
+        // Only the term before `?` is guarded.
+        ("try (1?.a) catch \"caught\"", "null", "\"caught\""),
+        ("[(1/0)?.a]", "null", "[]"),
+    ])?
+}
+
 priv const GEN: [(str, str, str); 39] = [
     ("{\"a\":[1,{\"b\":2}]} | walk(if type == \"number\" then .+1 else . end)", "null", "{\"a\":[2,{\"b\":3}]}"),
     ("[1,2,3] | [limit(2; .[])]", "null", "[1,2]"), ("[limit(3; repeat(1))]", "null", "[1,1,1]"),
@@ -1210,14 +1229,14 @@ test "error payload, try, catch and optional operator match jq" {
     check_null(ERR_NULL)?
 }
 
-priv const FAULT_COMPILE: [(str, str); 39] = [
+priv const FAULT_COMPILE: [(str, str); 36] = [
     ("{a: 1, 2}", "null"), (r"{a: . as $x | $x}", "null"),
     ("{a: def f: 1; f}", "null"), ("{a: 1 | def f: 2; f}", "null"), (r"{a: label $out | 1}", "null"),
     ("1 == 1 == true", "null"), ("1 < 2 < 3", "null"),
     ("1 != 2 != true", "null"), ("1 <= 2 >= 1", "null"), ("1e+", "[10,20,30]"), ("1e-", "[10,20,30]"),
     ("1e", "[10,20,30]"), ("1.e+", "[10,20,30]"), ("1.a", "[10,20,30]"), ("1abc", "[10,20,30]"),
     (".[-]", "[10,20,30]"), (".[:-]", "[10,20,30]"), (".[1:-]", "[10,20,30]"), (".[foo]", "[10,20,30]"),
-    ("{123:1}", "[10,20,30]"), ("{0:1}", "[10,20,30]"), ("(.a)?.b", "{\"a\":{\"b\":1}}"), (".[:]", "[1,2]"),
+    ("{123:1}", "[10,20,30]"), ("{0:1}", "[10,20,30]"), (".[:]", "[1,2]"),
     (".[:]?", "[1,2]"), ("{,}", "null"), ("{\"a\":1,,}", "null"), (".5a", "null"), (".5e", "null"),
     (".5.6", "null"),
     // An unbound `$x` in INIT is a compile error, never an out-of-bounds read at run time.
@@ -1225,7 +1244,7 @@ priv const FAULT_COMPILE: [(str, str); 39] = [
     ("foreach (1,2) as $$x ($$x; .+$$x)", "null"),
     ("$$nope", "null"),
     ("reduce .[] as $$x (0; .+$$x", "null"), ("foreach .[] as (0; .)", "null"),
-    ("try 1/0 catch .", "null"), (".a??.b", "1"), (".?.a", "1"), ("nosuch", "1"), (". ,", "1"),
+    ("try 1/0 catch .", "null"), ("nosuch", "1"), (". ,", "1"),
 ]
 test "compile faults match jq" { check_faults(FAULT_COMPILE) { k => k is .Compile(_) } }
 
@@ -1330,7 +1349,7 @@ priv const CLI_ALT: [CliCase; 21] = [
     CliCase { stdin: "", flags: .SplitNc, filter: "((1)?) ?// 2", rc: 3, out: "", err: .Contains("syntax error, unexpected ?//") },
     CliCase { stdin: "", flags: .SplitNc, filter: "(1)? // 2", rc: 0, out: "1\n", err: .Any },
     CliCase { stdin: "", flags: .SplitNc, filter: "(error(\"boom\"))? // 2", rc: 0, out: "2\n", err: .Any },
-    CliCase { stdin: "", flags: .SplitNc, filter: "({b:1})?.b", rc: 3, out: "", err: .NonEmpty },
+    CliCase { stdin: "", flags: .SplitNc, filter: "({b:1})?.b", rc: 0, out: "1\n", err: .Empty },
     CliCase { stdin: "", flags: .SplitNc, filter: "(({b:1})?).b", rc: 0, out: "1\n", err: .Any },
 ]
 test "CLI ?// atomic lexing and parenthesized postfix ? match jq" { check_cli(CLI_ALT)? }
