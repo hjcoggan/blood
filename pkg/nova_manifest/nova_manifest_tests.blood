@@ -44,3 +44,86 @@ test "command splitting rejects unfinished quotes and escapes" {
         Fault.UnclosedDoubleQuote => true, Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.TrailingEscape => false,
     }
 }
+
+test "command JSON forms normalize to argv and require an executable" {
+    let raw_string: std.json.Value = std.json.decode<std.json.Value>("\"/games/demo --size '1280 720'\"")?
+    assert parse_command(raw_string)? == ["/games/demo", "--size", "1280 720"]
+    let raw_array: std.json.Value = std.json.decode<std.json.Value>("[\"/games/demo\",\"--fullscreen\"]")?
+    assert parse_command(raw_array)? == ["/games/demo", "--fullscreen"]
+    let empty_string: std.json.Value = std.json.decode<std.json.Value>("\"  \"")?
+    assert try { parse_command(empty_string)?; false } catch {
+        CommandFault.MissingExecutable => true,
+        CommandFault.NotStringOrStringArray | CommandFault.ArrayItemNotString | Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+    let non_string: std.json.Value = std.json.decode<std.json.Value>("[\"/game\",7]")?
+    assert try { parse_command(non_string)?; false } catch {
+        CommandFault.ArrayItemNotString => true,
+        CommandFault.NotStringOrStringArray | CommandFault.MissingExecutable | Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+    assert try { parse_command(std.json.Value.Null)?; false } catch {
+        CommandFault.NotStringOrStringArray => true,
+        CommandFault.ArrayItemNotString | CommandFault.MissingExecutable | Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+}
+
+test "environment normalization coerces scalars, skips null, and expands home" {
+    let raw: std.json.Value = std.json.decode<std.json.Value>("{\"STR\":\"hello\",\"YES\":true,\"NO\":false,\"INT\":7,\"DEC\":1.5,\"WHOLE_FLOAT\":1.0,\"EXP\":1e2,\"SCI\":1e+10,\"NEGZERO\":-0,\"BIG\":18446744073709551616,\"DROP\":null,\"HOME\":\"~/Games/title\",\"ROOT\":\"~\"}")?
+    let env: std.OrderedMap<str, str> = normalize_environment(raw, .Some("/home/player"))?
+    assert env.len() == 12u64
+    assert env.get("STR")? == "hello"
+    assert env.get("YES")? == "1"
+    assert env.get("NO")? == "0"
+    assert env.get("INT")? == "7"
+    assert env.get("DEC")? == "1.5"
+    assert env.get("WHOLE_FLOAT")? == "1.0"
+    assert env.get("EXP")? == "100.0"
+    assert env.get("SCI")? == "10000000000.0"
+    assert env.get("NEGZERO")? == "-0.0"
+    assert env.get("BIG")? == "1.8446744073709552e+19"
+    assert env.get("HOME")? == "/home/player/Games/title"
+    assert env.get("ROOT")? == "/home/player"
+}
+
+test "environment normalization resolves duplicate keys with the last value" {
+    let raw: std.json.Value = std.json.decode<std.json.Value>("{\"A\":[],\"B\":\"first\",\"A\":\"last\",\"B\":\"final\"}")?
+    let env: std.OrderedMap<str, str> = normalize_environment(raw, .None)?
+    assert env.len() == 2u64
+    assert env.get("A")? == "last"
+    assert env.get("B")? == "final"
+}
+
+test "environment normalization rejects malformed containers keys and values" {
+    let null_env: std.OrderedMap<str, str> = normalize_environment(std.json.Value.Null, .None)?
+    assert null_env.is_empty()
+    for text in ["[]", "\"text\"", "true", "12"] {
+        let raw: std.json.Value = std.json.decode<std.json.Value>(text)?
+        assert try { normalize_environment(raw, .None)?; false } catch {
+            EnvironmentFault.NotObject => true,
+            EnvironmentFault.InvalidKey | EnvironmentFault.InvalidValue => false,
+        }
+    }
+    for key in ["", "  ", "BAD=KEY", "bad\\u0000key"] {
+        let json: str = "{\""
+        json.push(key)
+        json.push("\":\"x\"}")
+        let raw: std.json.Value = std.json.decode<std.json.Value>(json)?
+        assert try { normalize_environment(raw, .None)?; false } catch {
+            EnvironmentFault.InvalidKey => true,
+            EnvironmentFault.NotObject | EnvironmentFault.InvalidValue => false,
+        }
+    }
+    for text in ["{\"A\":[]}", "{\"A\":{}}"] {
+        let raw: std.json.Value = std.json.decode<std.json.Value>(text)?
+        assert try { normalize_environment(raw, .None)?; false } catch {
+            EnvironmentFault.InvalidValue => true,
+            EnvironmentFault.NotObject | EnvironmentFault.InvalidKey => false,
+        }
+    }
+}
+
+test "tilde expansion is conditional on HOME and only applies at the start" {
+    assert expand_home("~", .None) == "~"
+    assert expand_home("~/x", .Some("/home/p")) == "/home/p/x"
+    assert expand_home("~name/x", .Some("/home/p")) == "~name/x"
+    assert expand_home("x/~", .Some("/home/p")) == "x/~"
+}

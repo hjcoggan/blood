@@ -14,6 +14,35 @@ pub enum InputMode { Native, Xbox360, Pointer }
 @derive(Copy, Eq)
 pub enum Fault { UnknownRuntime, UnknownInput, UnclosedSingleQuote, UnclosedDoubleQuote, TrailingEscape }
 
+@derive(Copy, Eq)
+pub enum EnvironmentFault { NotObject, InvalidKey, InvalidValue }
+
+@derive(Copy, Eq)
+pub enum CommandFault { NotStringOrStringArray, ArrayItemNotString, MissingExecutable }
+
+priv fn normalize_number(text: str) -> str fails { EnvironmentFault } {
+    let raw: std.json.Value = .Number { value: std.json.Number { text: text.clone() } }
+    if text == "-0" { return std.json.encode<f64>(-0.0) }
+    let has_float_syntax: bool = std.text.contains(text, ".") || std.text.contains(text, "e") || std.text.contains(text, "E")
+    if has_float_syntax {
+        match raw.as_f64() {
+            .Some(value) => std.json.encode<f64>(value),
+            .None => fail EnvironmentFault.InvalidValue,
+        }
+    } else {
+        match raw.as_i64() {
+            .Some(value) => std.json.encode<i64>(value),
+            .None => match raw.as_u64() {
+                .Some(value) => std.json.encode<u64>(value),
+                .None => match raw.as_f64() {
+                    .Some(value) => std.json.encode<f64>(value),
+                    .None => fail EnvironmentFault.InvalidValue,
+                },
+            },
+        }
+    }
+}
+
 /// Accepts the folder names used by `~/Games/<id>` and systemd scope names.
 pub fn valid_game_id(id: str) -> bool {
     if id.len == 0u64 { return false }
@@ -55,6 +84,72 @@ pub fn InputMode.parse(raw: str) -> InputMode fails { Fault } {
         "pointer" => InputMode.Pointer,
         _ => fail Fault.UnknownInput,
     }
+}
+
+/// Normalize the manifest's optional `environment` value using nova-nix rules. `null` means an
+/// empty map; scalar values become strings; `~` and `~/...` expand only when `home` is present.
+/// Duplicate JSON keys keep the final value, matching serde_json's object behavior.
+pub fn normalize_environment(raw: std.json.Value, home: Option<str>) -> std.OrderedMap<str, str> fails { EnvironmentFault } {
+    let out: std.OrderedMap<str, str> = std.OrderedMap.new<str, str>()
+    match raw {
+        .Null => return out,
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail EnvironmentFault.NotObject }
+            for i in 0u64..keys.len() {
+                let key: str = keys.get(i).clone()
+                // std.json.Value retains duplicate members. Skip an earlier copy so validation
+                // and conversion see the same final value serde_json exposes to its callers.
+                let shadowed: bool = for j in (i + 1u64)..keys.len() {
+                    if keys.get(j) == key { break true }
+                } else { false }
+                if shadowed { continue }
+                if std.text.trim(key).len() == 0u64 || std.text.contains(key, "=") || std.text.contains(key, "\0") {
+                    fail EnvironmentFault.InvalidKey
+                }
+                let value: std.json.Value = values.get(i).clone()
+                let normalized: str = match value {
+                    .Null => continue,
+                    .Bool { value } => if value { "1" } else { "0" },
+                    .Number { value } => normalize_number(value.text)?,
+                    .Str { value } => expand_home(value, home),
+                    .List { .. } | .Object { .. } => fail EnvironmentFault.InvalidValue,
+                }
+                out.insert(move key, move normalized)
+            }
+            out
+        },
+        .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => fail EnvironmentFault.NotObject,
+    }
+}
+
+/// Expand the leading `~` or `~/` against `home`; all other strings pass through unchanged.
+pub fn expand_home(path: str, home: Option<str>) -> str {
+    match home {
+        .Some(root) if path == "~" => root.clone(),
+        .Some(root) if std.text.starts_with(path, "~/") => std.text.concat(root, path[1..]),
+        .Some(_) | .None => path,
+    }
+}
+
+/// Parse either supported `command` JSON form into argv and reject an empty executable.
+/// Relative-path and home resolution remain the launcher's responsibility.
+pub fn parse_command(raw: std.json.Value) -> Vec<str> fails { Fault, CommandFault } {
+    let parts: Vec<str> = match raw {
+        .Str { value } => split_command_line(value)?,
+        .List { items } => {
+            let out: Vec<str> = Vec.with_capacity(items.len())
+            for i in 0u64..items.len() {
+                match items.get(i) {
+                    .Str { value } => out.push(value.clone()),
+                    .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => fail CommandFault.ArrayItemNotString,
+                }
+            }
+            out
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Object { .. } => fail CommandFault.NotStringOrStringArray,
+    }
+    if parts.len() == 0u64 || std.text.trim(parts[0]).len() == 0u64 { fail CommandFault.MissingExecutable }
+    parts
 }
 
 /// Split a manifest command string into argv without invoking a shell or expanding variables.
