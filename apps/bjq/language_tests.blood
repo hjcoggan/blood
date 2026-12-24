@@ -1180,12 +1180,13 @@ test "while and until explore DFS branches and stop early under limit" {
 
 // --- Dates ---
 
-priv const DATE: [(str, str); 7] = [
+priv const DATE: [(str, str); 8] = [
     ("\"2023-01-02T03:04:05Z\" | fromdateiso8601", "1672628645"),
     ("\"2023-01-02T03:04:05Z\" | fromdate", "1672628645"),
     ("1672628645 | todateiso8601", "\"2023-01-02T03:04:05Z\""),
     ("1672628645 | todate", "\"2023-01-02T03:04:05Z\""), ("0 | todateiso8601", "\"1970-01-01T00:00:00Z\""),
     ("-1 | todateiso8601", "\"1969-12-31T23:59:59Z\""),
+    ("\"2015-3-5T3:1:7Z\" | fromdate", "1425524467"),
     ("\"2024-02-29T00:00:00Z\" | fromdateiso8601 | todateiso8601", "\"2024-02-29T00:00:00Z\""),
 ]
 test "ISO-8601 date builtins match jq" { check_null(DATE)? }

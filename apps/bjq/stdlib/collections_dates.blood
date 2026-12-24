@@ -387,8 +387,7 @@ priv fn push_pad4(mut b: std.bytes.Bytes, v: i64) {
     b.push_i64(v)
 }
 
-/// `"2023-01-02T03:04:05Z"` -> seconds since the Unix epoch. The shape is strict, as jq's
-/// `strptime("%Y-%m-%dT%H:%M:%SZ")` is.
+/// `"2023-01-02T03:04:05Z"` -> seconds since the Unix epoch, for a date with every zero in place.
 priv fn parse_dateiso(s: str) -> Option<i64> {
     if s.len != 20u64 { return Option.None }
     if s.byte(4u64) != '-' || s.byte(7u64) != '-' || s.byte(10u64) != 84u8 { return Option.None }
@@ -418,7 +417,8 @@ priv fn fromdate_into(input: Value, mut out: buf<Value>) fails { Fault } {
     match input {
         Value.Str { value } => match parse_dateiso(value) {
             Option.Some(secs) => out.push(Value.Number { value: std.json.Number { text: i64_text(secs) } }),
-            Option.None => fail runtime("date \"${value}\" does not match \"%Y-%m-%dT%H:%M:%SZ\""),
+            // jq defines `fromdate` this way, and its `strptime` also reads fields without padding.
+            Option.None => mktime_into(parse_time(input, .Str("%Y-%m-%dT%H:%M:%SZ"))?, mut out)?,
         },
         other => fail runtime("${value_noun(other)} is not a date string"),
     }
