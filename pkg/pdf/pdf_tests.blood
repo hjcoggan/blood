@@ -641,6 +641,50 @@ priv fn run_decode_parms_fail_closed() fails { Error } {
     assert (try decode_stream_with_dict(s_arr_int, arena, "", d_arr_int, zraw, 64)) is .Err(.BadDecompress { .. })
 }
 
+priv fn extract_flate_text(stream: [u8]) -> str fails { Error } {
+    let pdf = build_mini_pdf_with_stream([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 100 100] /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+    ], "/Filter /FlateDecode", stream, 1u64)
+    let doc = parse_doc(pdf.view_of())?
+    let pages = collect_pages(pdf.view_of(), mut doc)?
+    let out = std.bytes.Bytes.new()
+    extract_all_text(pdf.view_of(), mut doc, pages.view_of(), mut out)?
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "FlateDecode stream accepts a trailing line end inside /Length" {
+    let payload = "BT (Hello) Tj ET"
+    let compressed = std.compress.deflate.deflate_zlib(payload)
+    let lf = std.bytes.Bytes.with_capacity(compressed.len() + 2u64)
+    lf.push_bytes(compressed.view_of())
+    lf.push_byte('\n')
+    assert (extract_flate_text(lf.view_of()) ?? "").contains("Hello")
+    let crlf = std.bytes.Bytes.with_capacity(compressed.len() + 3u64)
+    crlf.push_bytes(compressed.view_of())
+    crlf.push_byte('\r')
+    crlf.push_byte('\n')
+    assert (extract_flate_text(crlf.view_of()) ?? "").contains("Hello")
+
+    let arena = ObjArena.new()
+    let s = "<< /Filter /FlateDecode >> "
+    let dict = parse_test_dict(s, mut arena)?
+    let zraw: [u8; 10] = [0x78, 0x9c, 0xcb, 0xc8, 0x04, 0x00, 0x01, 0x3b, 0x00, 0xd2]
+    let raw = std.bytes.Bytes.with_capacity(12u64)
+    raw.push_bytes(zraw)
+    raw.push_byte('\r')
+    raw.push_byte('\n')
+    let decoded = decode_stream_with_dict(s, arena, "", dict, raw.view_of(), 64u64)?
+    assert decoded.len() == 2 && decoded[0] == 104 && decoded[1] == 105
+
+    let garbage = std.bytes.Bytes.with_capacity(12u64)
+    garbage.push_bytes(zraw)
+    garbage.push_str("junk")
+    let bad = try decode_stream_with_dict(s, arena, "", dict, garbage.view_of(), 64u64)
+    assert bad is .Err(.BadDecompress { .. })
+}
+
 test "decode_stream_with_dict rejects indirect and non-dict DecodeParms while allowing null" {
     let err = try { run_decode_parms_fail_closed()?; "" } catch { e => format_pdf_error(e) }
     assert err == ""

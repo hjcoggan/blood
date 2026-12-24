@@ -37,6 +37,20 @@ priv fn copy_raw_stream(raw: [u8], limit: u64) -> Vec<u8> fails { Error } {
 
 /// Decodes a stream reusing `scratch` and `out_buf`. Returns `1` when unfiltered (read `raw`
 /// directly), `0` for retainable FlateDecode (`raw.len() <= 209_715`), or `2` to drop.
+priv fn check_flate_trailing(raw: [u8], consumed: u64) fails { Error } {
+    if consumed > raw.len() {
+        fail .BadDecompress { msg: "FlateDecode: invalid consumed length" }
+    }
+    // Some writers count the line end before `endstream` in /Length. Accept
+    // only that line ending, not arbitrary data after the zlib stream.
+    for i in consumed..raw.len() {
+        let b = raw[i]
+        if b != '\r' && b != '\n' {
+            fail .BadDecompress { msg: "FlateDecode: trailing bytes after zlib stream" }
+        }
+    }
+}
+
 priv fn decode_stream_fast(
     main: [u8], arena: ObjArena, objstm: [u8], dict_id: ObjId, raw: [u8], limit: u64,
     mut scratch: std.compress.deflate.InflateScratch, mut out_buf: Vec<u8>,
@@ -53,7 +67,8 @@ priv fn decode_stream_fast(
                 out_buf.clear()
                 let hint = if raw.len() <= 209_715u64 { std.num.min<u64>(limit, std.num.max<u64>(raw.len() * 5u64, 256u64)) } else { 0u64 }
                 let opts = std.compress.deflate.Options { max_out: limit, max_blocks: MAX_DEFLATE_BLOCKS, size_hint: hint }
-                let _ = std.compress.deflate.inflate_zlib_with_scratch_into(raw, opts, mut scratch, mut out_buf) catch { e => fail map_flate_err(e) }
+                let got = std.compress.deflate.inflate_zlib_consumed_with_scratch_into(raw, opts, mut scratch, mut out_buf) catch { e => fail map_flate_err(e) }
+                check_flate_trailing(raw, got.consumed)?
                 let parms = dict_get(main, arena, objstm, dict_id, "DecodeParms")
                 if parms is .Some(_) { out_buf = apply_flate_parms(main, arena, objstm, parms, std.mem.replace(mut out_buf, []), limit)? }
                 return if raw.len() > 209_715u64 { 2u8 } else { 0u8 }
@@ -147,7 +162,9 @@ priv fn apply_single_filter(
     let pool = arena.pool.view_of()
     if span_eq(main, pool, objstm, name_span, "FlateDecode") || span_eq(main, pool, objstm, name_span, "Fl") {
         let opts = std.compress.deflate.Options { max_out: limit, max_blocks: MAX_DEFLATE_BLOCKS }
-        let inflated = std.compress.deflate.inflate_zlib(raw, opts) catch { e => fail map_flate_err(e) }
+        let inflated: Vec<u8> = []
+        let got = std.compress.deflate.inflate_zlib_consumed_into(raw, opts, mut inflated) catch { e => fail map_flate_err(e) }
+        check_flate_trailing(raw, got.consumed)?
         return apply_flate_parms(main, arena, objstm, parms_opt, move inflated, limit)?
     }
     if span_eq(main, pool, objstm, name_span, "ASCIIHexDecode") || span_eq(main, pool, objstm, name_span, "AHx") {
