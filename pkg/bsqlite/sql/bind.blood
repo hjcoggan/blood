@@ -108,14 +108,27 @@ priv fn bind_defaults(mut q: Query, t: TableRef) fails { Error } {
     bind_defaults_at(mut q, t, state_now_ns(q.sql))?
 }
 
-priv fn has_clock_defaults(q: Query, t: TableRef) -> bool {
-    for i in 0..q.defaults.len() {
-        let col = q.defaults[i].col
-        if col.to_u64() < t.cols.len {
-            if t.cols[col].dflt is .CurrentDate | .CurrentTime | .CurrentTimestamp { return true }
+priv fn query_uses_col(q: Query, col: u32) -> bool {
+    for node in q.exprs {
+        match node.kind {
+            .Col(ci) => { if !node.from_outer && ci == col { return true } }
+            .CmpCol(x) => { if !node.from_outer && x.col == col { return true } }
+            _ => (),
         }
     }
     false
+}
+
+priv fn has_clock_defaults(q: Query, t: TableRef) -> bool {
+    let any_clock = false
+    for i in 0..q.defaults.len() {
+        let col = q.defaults[i].col
+        if col.to_u64() < t.cols.len && t.cols[col].dflt is .CurrentDate | .CurrentTime | .CurrentTimestamp {
+            any_clock = true
+            if query_uses_col(q, col) { return true }
+        }
+    }
+    any_clock && (q.has_per_row_sub || query_uses_generated(t, q))
 }
 
 /// Cached plans keep literal offsets; refresh clock defaults at execution.

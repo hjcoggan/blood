@@ -1532,8 +1532,8 @@ test "pull_next_clocked caches cloned Query across rows, refreshes on clock chan
         checked_finish(move st, mut db)?
         if run is .Err(e) { fail e }
         assert db.session.frame.len() == 1 && db.session.frame[0].clocked_query.len() == 0
-        // A scalar-only projection still enters pull_next_clocked, then reuses the one clone with no per-row allocation.
-        let ids = db.prepare("SELECT id FROM clk")?
+        // A scalar-only projection referencing the clocked column enters pull_next_clocked, then reuses the one clone with no per-row allocation.
+        let ids = db.prepare("SELECT id FROM clk WHERE ts IS NOT NULL")?
         let ids_run = try {
             assert ids.step(mut db)? == .Row && integer_cell(ids.column(0)?)? == 1
             assert db.session.frame.len() == 1 && db.session.frame[0].clocked_query.len() == 1
@@ -1549,6 +1549,14 @@ test "pull_next_clocked caches cloned Query across rows, refreshes on clock chan
         }
         checked_finish(move ids, mut db)?
         if ids_run is .Err(e) { fail e }
+        // A projection that does not touch the clocked column skips pull_next_clocked altogether.
+        let unclocked = db.prepare("SELECT id FROM clk")?
+        let unclocked_run = try {
+            assert unclocked.step(mut db)? == .Row && integer_cell(unclocked.column(0)?)? == 1
+            assert db.session.frame.len() == 1 && db.session.frame[0].clocked_query.len() == 0
+        }
+        checked_finish(move unclocked, mut db)?
+        if unclocked_run is .Err(e) { fail e }
         // A second table prepared at a later clock never reuses the first table's cached Query.
         db.set_clock_wall_ns(t2)
         let _ = db.exec("CREATE TABLE clk2(id INTEGER PRIMARY KEY); ALTER TABLE clk2 ADD ts TEXT DEFAULT CURRENT_TIMESTAMP; INSERT INTO clk2(id) VALUES(1),(2);")?
