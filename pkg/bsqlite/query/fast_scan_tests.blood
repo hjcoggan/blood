@@ -87,6 +87,7 @@ test "typed COUNT(*) counts borrowed leaves on empty, one-leaf and multi-level t
         defer Database.close(move db)
         let _ = db.exec("PRAGMA page_size=512; CREATE TABLE e(id INTEGER PRIMARY KEY); CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")?
         let _ = db.exec("CREATE TABLE w(k TEXT PRIMARY KEY, v) WITHOUT ROWID; INSERT INTO w VALUES('a',1),('b',2)")?
+        let _ = db.exec("CREATE TABLE wc(a INT, b INT, c INT, PRIMARY KEY(a, b, c)) WITHOUT ROWID; INSERT INTO wc VALUES(1,2,3),(1,3,4)")?
         let empty = db.query("SELECT COUNT(*) FROM e")?
         assert empty.outcome.plan is .CountStar && empty.outcome.peak_rows == 1 && integer_cell(empty.rows[0].vals[0])? == 0
         let _ = db.exec(fs_fill("t", 2000))?
@@ -94,14 +95,18 @@ test "typed COUNT(*) counts borrowed leaves on empty, one-leaf and multi-level t
         let full = db.query("SELECT COUNT(*) FROM t")?
         assert full.outcome.plan is .CountStar && integer_cell(full.rows[0].vals[0])? == 2000
         assert fs_prepared(mut db, "SELECT COUNT(*) FROM t", [])? == "2000\n"
-        assert fs_prepared(mut db, "SELECT COUNT(*) FROM sqlite_schema", [])? == "3\n"
+        assert fs_prepared(mut db, "SELECT COUNT(*) FROM sqlite_schema", [])? == "4\n"
+        let w_count = db.query("SELECT COUNT(*) FROM w")?
+        assert w_count.outcome.plan is .CountStar && integer_cell(w_count.rows[0].vals[0])? == 2
+        let wc_count = db.query("SELECT COUNT(*) FROM wc")?
+        assert wc_count.outcome.plan is .CountStar && integer_cell(wc_count.rows[0].vals[0])? == 2
         let _ = db.exec("BEGIN; DELETE FROM t WHERE id > 1500")?
         assert fs_prepared(mut db, "SELECT COUNT(*) FROM t", [])? == "1500\n"
         let _ = db.exec("ROLLBACK")?
         // Each excluded shape still counts exactly, through the general executor.
         for (sql, want) in [("SELECT COUNT(*) FROM t WHERE id > 1990", "10\n"), ("SELECT COUNT(*) FROM t HAVING COUNT(*) > 5000", ""),
                             ("SELECT COUNT(*) + 1 FROM t", "2001\n"), ("SELECT COUNT(*) FROM t LIMIT 1 OFFSET 1", ""),
-                            ("SELECT COUNT(*) FILTER (WHERE id < 3) FROM t", "2\n"), ("SELECT COUNT(*) FROM w", "2\n")] {
+                            ("SELECT COUNT(*) FILTER (WHERE id < 3) FROM t", "2\n")] {
             assert fs_prepared(mut db, sql, [])? == want
             assert !(db.query(sql)?.outcome.plan is .CountStar)
         }
