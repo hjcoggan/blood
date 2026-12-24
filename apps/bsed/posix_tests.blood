@@ -209,3 +209,27 @@ test "w27bsed: escaped delimiter beats escape sequences in y and s replacement" 
         assert cu == 0u8 && ou == "Ub\n"
     }
 }
+
+test "--posix reads GNU's class and boundary escapes as plain characters" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let input: str = "a b wWsSbB <>`'\n"
+        let cases: [(str, str)] = [
+            (r"s/\w/X/g", "a b XWsSbB <>`'\n"),
+            (r"s/\W/X/g", "a b wXsSbB <>`'\n"),
+            (r"s/\s/X/g", "a b wWXSbB <>`'\n"),
+            (r"s/\S/X/g", "a b wWsXbB <>`'\n"),
+            (r"s/\b/X/g", "a X wWsSXB <>`'\n"),
+            (r"s/\B/X/g", "a b wWsSbX <>`'\n"),
+            (r"s/\</X/g", "a b wWsSbB X>`'\n"),
+            (r"s/\>/X/g", "a b wWsSbB <X`'\n"),
+            (r"s/\`/X/g", "a b wWsSbB <>X'\n"),
+            (r"s/\'/X/g", "a b wWsSbB <>`X\n"),
+        ]
+        for (script, want) in cases {
+            let (_, bre, _) = pt_exec(["--posix", script.clone()], input)?
+            let (_, ere, _) = pt_exec(["--posix", "-E", script.clone()], input)?
+            assert bre == want
+            assert ere == want
+        }
+    }
+}
