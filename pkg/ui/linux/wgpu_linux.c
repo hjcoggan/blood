@@ -765,6 +765,12 @@ UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_p
             ui_gpu_destroy(g);
             return NULL;
         }
+        // wgpu-native aborts the process, instead of returning NULL, when no backend can make a surface.
+        if (wgpuInstanceEnumerateAdapters(g->instance, NULL, NULL) == 0u) {
+            fprintf(stderr, "ui wgpu: no graphics adapter; install a Vulkan driver and the Vulkan loader (libvulkan.so.1)\n");
+            ui_gpu_destroy(g);
+            return NULL;
+        }
         g->surface = wgpuInstanceCreateSurface(g->instance, &sd);
         if (!g->surface) {
             fprintf(stderr, "ui wgpu: no surface for the window\n");
