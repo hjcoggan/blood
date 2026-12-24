@@ -1,0 +1,9 @@
+/// Pure game manifest primitives shared by nova-nix and ChameleonShell.
+Package {
+    name: "nova_manifest"
+    caps: []
+    batches: [
+        Batch { name: "nova_manifest", include: ["pkg/nova_manifest/*.blood"], exclude: ["pkg/nova_manifest/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/nova_manifest/*_tests.blood"] }
+    ]
+}

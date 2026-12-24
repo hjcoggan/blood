@@ -1,0 +1,115 @@
+/// The pure game manifest rules shared by nova-nix's launcher and ChameleonShell's library scan.
+///
+/// The first port keeps filesystem resolution and process launching in their existing callers.
+/// It owns only stable values: game IDs, scope names, runtime/input spellings, and the argv
+/// splitting used when `command` is written as a string.
+namespace nova_manifest
+
+@derive(Copy, Eq)
+pub enum Runtime { Native, Fex, Proton, Android, Switch }
+
+@derive(Copy, Eq)
+pub enum InputMode { Native, Xbox360, Pointer }
+
+@derive(Copy, Eq)
+pub enum Fault { UnknownRuntime, UnknownInput, UnclosedSingleQuote, UnclosedDoubleQuote, TrailingEscape }
+
+/// Accepts the folder names used by `~/Games/<id>` and systemd scope names.
+pub fn valid_game_id(id: str) -> bool {
+    if id.len == 0u64 { return false }
+    let first: bool = true
+    for c: std.text.Char in id.chars() {
+        let cp: u32 = c
+        let alnum: bool = (cp >= 48u32 && cp <= 57u32) || (cp >= 65u32 && cp <= 90u32) || (cp >= 97u32 && cp <= 122u32)
+        if first {
+            if !alnum { return false }
+            first = false
+        } else if !alnum && cp != 45u32 && cp != 46u32 && cp != 95u32 {
+            return false
+        }
+    }
+    true
+}
+/// The transient user scope a game runs in: `nova-game-<id>.scope`.
+pub fn scope_unit(id: str) -> str {
+    "nova-game-$id.scope"
+}
+
+/// Parse a runtime spelling. `waydroid` remains an alias for `android`.
+pub fn Runtime.parse(raw: str) -> Runtime fails { Fault } {
+    match std.text.trim(raw) {
+        "native" => Runtime.Native,
+        "fex" => Runtime.Fex,
+        "proton" => Runtime.Proton,
+        "android" | "waydroid" => Runtime.Android,
+        "switch" => Runtime.Switch,
+        _ => fail Fault.UnknownRuntime,
+    }
+}
+
+/// Parse an input-mode spelling.
+pub fn InputMode.parse(raw: str) -> InputMode fails { Fault } {
+    match std.text.trim(raw) {
+        "native" => InputMode.Native,
+        "xbox360" => InputMode.Xbox360,
+        "pointer" => InputMode.Pointer,
+        _ => fail Fault.UnknownInput,
+    }
+}
+
+/// Split a manifest command string into argv without invoking a shell or expanding variables.
+///
+/// Whitespace separates words outside quotes. Single quotes are literal. Within double quotes,
+/// `\"`, `\\`, `\$` and ``\` `` lose the backslash; other backslashes are retained. Outside
+/// quotes, backslash escapes the next Unicode scalar. Empty quoted arguments are preserved.
+pub fn split_command_line(line: str) -> Vec<str> fails { Fault } {
+    let words: Vec<str> = Vec.new()
+    let current: std.text.Builder = std.text.Builder.new()
+    let in_word: bool = false
+    let quote: u8 = 0u8 // 0 none, 1 single, 2 double
+    let escape: bool = false
+
+    for c: std.text.Char in line.chars() {
+        let cp: u32 = c
+        if escape {
+            if quote == 2u8 && cp != 34u32 && cp != 92u32 && cp != 36u32 && cp != 96u32 {
+                current.push_char(std.text.Char(92u32))
+            }
+            current.push_char(c)
+            in_word = true
+            escape = false
+        } else if quote == 1u8 {
+            if cp == 39u32 { quote = 0u8 } else { current.push_char(c) }
+        } else if quote == 2u8 {
+            if cp == 34u32 { quote = 0u8 }
+            else if cp == 92u32 { escape = true }
+            else { current.push_char(c) }
+        } else if std.text.is_whitespace(c) {
+            if in_word {
+                words.push(current.finish())
+                current = std.text.Builder.new()
+                in_word = false
+            }
+        } else if cp == 39u32 {
+            quote = 1u8
+            in_word = true
+        } else if cp == 34u32 {
+            quote = 2u8
+            in_word = true
+        } else if cp == 92u32 {
+            escape = true
+            in_word = true
+        } else {
+            current.push_char(c)
+            in_word = true
+        }
+    }
+
+    if escape {
+        if quote == 2u8 { current.push_char(std.text.Char(92u32)) } else { fail Fault.TrailingEscape }
+    }
+    if quote == 1u8 { fail Fault.UnclosedSingleQuote }
+    if quote == 2u8 { fail Fault.UnclosedDoubleQuote }
+    if in_word { words.push(current.finish()) }
+    words
+}

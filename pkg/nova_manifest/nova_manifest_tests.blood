@@ -1,0 +1,46 @@
+namespace nova_manifest
+
+test "game IDs and scope names follow nova launcher contract" {
+    for id in ["vt3", "Game-1", "a.b_c", "0x"] { assert valid_game_id(id) }
+    for id in ["", "../bad", "-start", "a/b", "é"] { assert !valid_game_id(id) }
+    assert scope_unit("vt3") == "nova-game-vt3.scope"
+}
+
+test "runtime and input aliases are explicit" {
+    assert Runtime.parse(" native ")? is Runtime.Native
+    assert Runtime.parse("waydroid")? is Runtime.Android
+    assert Runtime.parse("switch")? is Runtime.Switch
+    assert try { Runtime.parse("retroarch")?; false } catch {
+        Fault.UnknownRuntime => true, Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+    assert InputMode.parse("xbox360")? is InputMode.Xbox360
+    assert InputMode.parse("pointer")? is InputMode.Pointer
+    assert try { InputMode.parse("ps5")?; false } catch {
+        Fault.UnknownInput => true, Fault.UnknownRuntime | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+}
+
+test "command splitting keeps quoting, escapes, empty args and Unicode whitespace" {
+    assert split_command_line("a  b\tc")? == ["a", "b", "c"]
+    assert split_command_line("a \"b c\" 'd e'")? == ["a", "b c", "d e"]
+    assert split_command_line("a\\ b \"c\\\"d\" \"e\\nf\"")? == ["a b", "c\"d", "e\\nf"]
+    assert split_command_line("x\\λ \"y\\q\"")? == ["xλ", "y\\q"]
+    assert split_command_line("'' \"\"")? == ["", ""]
+    assert split_command_line("  \u{00a0}x")? == ["x"]
+    assert split_command_line("   ")?.len() == 0u64
+}
+
+test "command splitting rejects unfinished quotes and escapes" {
+    assert try { split_command_line("a '")?; false } catch {
+        Fault.UnclosedSingleQuote => true, Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
+    }
+    assert try { split_command_line("a \"")?; false } catch {
+        Fault.UnclosedDoubleQuote => true, Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.TrailingEscape => false,
+    }
+    assert try { split_command_line("a \\")?; false } catch {
+        Fault.TrailingEscape => true, Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote => false,
+    }
+    assert try { split_command_line("a \"b\\")?; false } catch {
+        Fault.UnclosedDoubleQuote => true, Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.TrailingEscape => false,
+    }
+}
