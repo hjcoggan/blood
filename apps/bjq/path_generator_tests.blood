@@ -162,6 +162,10 @@ test "streaming path(...) and generators inside path(...) preserve causal effect
     assert r2_msg(".[536870912] |= 1", "null") == "Array index too large"
 }
 
+test "recurse over a finite document has no step limit" {
+    assert r2_run("[range(1000001)] | [last(..), last(recurse), any(..; . == 1000000)]", "null")? == "[1000000,1000000,true]"
+}
+
 test "runaway repeat inside path, del and updates faults at MAX_LOOP_STEPS" {
     assert r2_msg("first(path(repeat(empty)))", "null") == "repeat ran too long"
     assert r2_msg("[path(repeat(.a))]", "{\"a\":1}") == "repeat ran too long"

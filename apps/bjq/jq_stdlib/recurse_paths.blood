@@ -39,7 +39,7 @@ priv fn recurse_children(
 
 /// `recurse(f)`, `recurse(f; cond)` and `recurse_down`: the input and every descendant in jq's
 /// preorder `., (f | r)`. The stack is explicit, so a deep document cannot overflow the native
-/// one; [[MAX_LOOP_STEPS]] turns a runaway generator into a typed fault.
+/// one; [[MAX_LOOP_STEPS]] turns a runaway `f` into a typed fault. Plain `recurse` ends with its input.
 priv fn recurse_all_into(
     mut ast: Ast,
     f: Option<NodeId>,
@@ -52,7 +52,7 @@ priv fn recurse_all_into(
     let stack: buf<Value> = std.buf.one(clone_value(input))
     let steps: u64 = 0u64
     while stack.len() > 0u64 {
-        if steps >= MAX_LOOP_STEPS {
+        if custom && steps >= MAX_LOOP_STEPS {
             drain_buf_iter(mut stack)
             drain_buf_iter(mut out)
             fail runtime("recurse ran too long")
@@ -95,12 +95,9 @@ priv fn recurse_tree_limited(
     let first_child = walk_descend(clone_value(input), false, mut frames)
     let .Child { value: start, step: _ } = move first_child else { return }
     let cur = move start
-    let steps = 1u64
     let res: Option<Fault> = try {
         loop {
             if sink_reached(sink, stop) { drop_value_iter(move cur); break }
-            if steps >= MAX_LOOP_STEPS { drop_value_iter(move cur); fail runtime("recurse ran too long") }
-            steps += 1
             eval_pipe_limited(mut ast, conts, at, cur, stop, mut sink)?
             if sink_reached(sink, stop) { drop_value_iter(move cur); break }
             let child_opt = walk_descend(move cur, false, mut frames)
