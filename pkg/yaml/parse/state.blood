@@ -49,6 +49,22 @@ priv fn arena_push_scalar(src: [u8], mut p: Parser, cp: u32, off: u64) fails { E
     let _ = p.arena.push_scalar(cp)
 }
 
+/// Accepts the `quoted_only` characters inside the quoted scalar `src[start..p.pos]`.
+@inline(always)
+priv fn settle_quoted(src: [u8], mut p: Parser, start: u64) fails { Error } {
+    if p.quoted_next < p.quoted_only.len() { settle_quoted_cold(src, mut p, start)? }
+}
+
+/// Quoted scalars are parsed in source order, so an unsettled offset before `start` was outside one.
+@cold
+priv fn settle_quoted_cold(src: [u8], mut p: Parser, start: u64) fails { Error } {
+    let first: u64 = p.quoted_only.get(p.quoted_next)
+    if first < start { fail quoted_only_err(src, first) }
+    while p.quoted_next < p.quoted_only.len() && p.quoted_only.get(p.quoted_next) < p.pos {
+        p.quoted_next += 1u64
+    }
+}
+
 @inline(always)
 priv fn push_empty_scalar(src: [u8], mut p: Parser, off: u64) -> u32 fails { Error } {
     push_node(src, mut p, RawNode {

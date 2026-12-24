@@ -495,6 +495,22 @@ test "limits, error kinds, and billion laughs safety" {
     let c1_byte: Vec<u8> = [0xC2u8, 0x81u8]
     assert expect_err_bytes(c1_byte, .Syntax)
 
+    // Quoted scalars take every non-C0 character (YAML 1.2.2, 5.1); the rest of the document does not.
+    let long: str = std.text.repeat("x", 70)
+    for c in ["\u{7F}", "\u{80}", "\u{9F}", "\u{FFFE}", "\u{FFFF}"] {
+        let docs: [(str, str)] = [
+            ("[\"$c\", 'a$c']", "+SEQ []\n=VAL \"$c\n=VAL 'a$c\n-SEQ\n"),
+            ("\"k$c\": 'it''s $c'\n", "+MAP\n=VAL \"k$c\n=VAL 'it's $c\n-MAP\n"),
+            ("\"$long$c\n  b$c\"", "=VAL \"$long$c b$c\n"),
+        ]
+        for (src, events) in docs {
+            assert parse(src)?.to_events() == "+STR\n+DOC\n${events}-DOC\n-STR\n"
+        }
+        for src in ["a$c", "\"a\" # $c", "\"$c\": b$c", "- $c\n- \"$c\"", "|\n  $c\n", "&a$c \"b\""] {
+            assert expect_err(src, .Syntax)
+        }
+    }
+
     // Invalid tab indentation.
     assert expect_err("\t- 1\n", .InvalidTab)
     assert expect_err("a:\n\tb: 1\n", .InvalidTab)

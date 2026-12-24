@@ -80,6 +80,7 @@ priv fn parse_stream(src: [u8], mut p: Parser) fails { Error } {
     if p.has_directives {
         fail make_err(src, .InvalidDirective, p.pos, "directive without document start '---'")
     }
+    if p.quoted_next < p.quoted_only.len() { fail quoted_only_err(src, p.quoted_only.get(p.quoted_next)) }
 }
 
 priv fn estimate_nodes(src: [u8]) -> u64 {
@@ -96,7 +97,7 @@ priv fn estimate_nodes(src: [u8]) -> u64 {
 priv const MAX_INITIAL_NODE_RESERVE: u64 = 1_048_576u64
 
 priv fn parse_buffers(
-    src: [u8], opts: Options, allow_multi: bool,
+    src: [u8], opts: Options, allow_multi: bool, move quoted_only: buf<u64>,
     mut scratch: ParseScratch, mut doc: Doc,
 ) fails { Error } {
     let nodes: buf<RawNode> = std.mem.replace<buf<RawNode>>(mut doc.nodes, std.buf.new<RawNode>())
@@ -141,6 +142,8 @@ priv fn parse_buffers(
         anchor_tab: move anchor_tab,
         anchor_hashes: move anchor_hashes,
         anchor_count: 0u64,
+        quoted_only: move quoted_only,
+        quoted_next: 0u64,
         pos: 0u64,
         line_start: 0u64,
         doc_idx: 0u32,
@@ -201,8 +204,9 @@ priv fn parse_into_core(
     let eff_opts: Options = opts
     if eff_opts.max_decoded_bytes > max_u31 { eff_opts.max_decoded_bytes = max_u31 }
     if eff_opts.max_nodes > max_u31 { eff_opts.max_nodes = max_u31 }
-    validate_utf8_and_printable(src)?
-    parse_buffers(src, eff_opts, allow_multi, mut scratch, mut doc)?
+    let quoted_only: buf<u64> = std.buf.new<u64>()
+    validate_utf8_and_printable(src, mut quoted_only)?
+    parse_buffers(src, eff_opts, allow_multi, move quoted_only, mut scratch, mut doc)?
     doc.src_len = n
     if copy_src && n > 0u64 {
         doc.src.push_bytes(src)

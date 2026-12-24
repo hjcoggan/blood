@@ -76,6 +76,9 @@ priv struct Parser {
     priv anchor_tab: buf<u32>,
     priv anchor_hashes: buf<u64>,
     priv anchor_count: u64,
+    /// Offsets of characters allowed only in quoted scalars; those from `quoted_next` on are unsettled.
+    priv quoted_only: buf<u64>,
+    priv quoted_next: u64,
     priv pos: u64,
     priv line_start: u64,
     priv doc_idx: u32,
@@ -123,6 +126,7 @@ priv fn parse_block_nonplain(
                 len: a_l,
             }, start)?
         }
+        settle_quoted(src, mut p, start)?
         if !prop_is_empty(inline_pp) { attach_prop(src, mut p, id, inline_pp)? }
         return id
     }
@@ -146,6 +150,7 @@ priv fn parse_block_nonplain(
                 len: a_l,
             }, start)?
         }
+        settle_quoted(src, mut p, start)?
         if !prop_is_empty(inline_pp) { attach_prop(src, mut p, id, inline_pp)? }
         return id
     }

@@ -13,7 +13,8 @@ no FFI).
   (`get`, `as_bytes`, `as_str`, `emit`, `Doc.to_events`, etc.) without a retained source or passing
   a truncated/mismatched `src` to `*_with` accessors returns `.None` or empty rather than trapping.
 - **SIMD-accelerated scanning** (`std.simd.u8x32`) with full RFC 3629 UTF-8 and YAML 1.2.2
-  `c-printable` validation on every parse.
+  `c-printable` validation on every parse. Quoted scalars also take the other non-C0 characters
+  (DEL, C1 controls, U+FFFE, U+FFFF), as YAML requires for JSON compatibility.
 - **Lazy YAML 1.2.2 Core Schema resolution** (`is_null*`, `as_bool*`, `as_i64*`, `as_u64*`,
   `as_f64*`) and bounded alias resolution (`resolve`, `resolve_with_budget`) backed by a reusable
   per-document open-addressing anchor index.
