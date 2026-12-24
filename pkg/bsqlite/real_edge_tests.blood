@@ -629,3 +629,12 @@ test "try_pop_range_buf and bas_finish_gate enforce drain_buf_is_int2 (c124)" {
         assert c_bs_close(db) == ABI_OK
     }
 }
+
+test "printf handles #0 hex/octal width and last-wins sign flags" {
+    provide { std.sys.MemFs } {
+        let got = drop_script(
+            "SELECT quote(printf('%#05x', 1)), quote(printf('%#05X', 1)), quote(printf('%#05o', 1)), quote(printf('%#05x', 0)), quote(printf('%#05o', 0)), quote(printf('%#-08x', 15)), quote(printf('%#08.4x', 15)), quote(printf('%#8.4x', 15)), quote(printf('%+ d', 5)), quote(printf('% +d', 5)), quote(printf('%+ 05d', 5)), quote(printf('% +05d', 5)), quote(printf('%+ f', 1.5))",
+        )?
+        assert got == "'0x00001'\t'0X00001'\t'000001'\t'00000'\t'00000'\t'0x0000000f'\t'0x0000000f'\t'  0x000f'\t' 5'\t'+5'\t' 0005'\t'+0005'\t' 1.500000'\n"
+    }
+}
