@@ -300,6 +300,17 @@ priv fn pcre_eval_look_scratch(
     }
 }
 
+/// Run the whole program for the candidate start `match_start`. Under `PcreOptions.longest` the run
+/// ends without a verdict once every alternative is tried, and the longest match it saw stands.
+@inline
+priv fn pcre_run_candidate(m: PcreMatcher, hay: [u8], entry_pc: u32, start_pos: u64, match_start: u64, mut sc: PcreScratch) -> ExecOutcome {
+    sc.best.clear()
+    let out: ExecOutcome = pcre_run_sub_scratch(m, hay, entry_pc, start_pos, match_start, .None, mut sc, 0)
+    if sc.best.len() == 0 { return out }
+    for i in 0..sc.best.len() { sc.caps[i] = sc.best[i]; }
+    .Matched
+}
+
 /// Execute bytecode starting at `entry_pc` from byte offset `start_pos`, reusing `sc`.
 priv fn pcre_run_sub_scratch(
     m: PcreMatcher,
@@ -320,6 +331,7 @@ priv fn pcre_run_sub_scratch(
     let choice_base: u64 = sc.choices.len()
     let pc: u32 = entry_pc
     let pos: u64 = start_pos
+    let longest: bool = m.longest && depth == 0
     loop {
         // Every executed instruction costs work, so a pattern cannot spend millions of `Byte`,
         // `Save`, `LoopCheck` or assertion ops while charging only its splits.
@@ -573,6 +585,7 @@ priv fn pcre_run_sub_scratch(
             },
             .LoopCheck { slot, exit } => {
                 if sc.loops[slot.to_u64()] == .Some(pos) {
+                    if exit == PCRE_NO_EXIT { ok = false }
                     pc = exit
                 } else {
                     pc += 1u32
@@ -668,8 +681,19 @@ priv fn pcre_run_sub_scratch(
                     if !m.has_reset_start { sc.caps[0] = .Some(match_start); }
                     sc.caps[1] = .Some(pos)
                 }
-                sc.choices.truncate(choice_base)
-                return .Matched
+                if longest {
+                    let better: bool = if sc.best.len() == 0 { true } else { pos > (sc.best[1] ?? 0) }
+                    if better {
+                        sc.best.clear()
+                        for i in 0..sc.caps.len() { sc.best.push(sc.caps[i]) }
+                    }
+                    // Nothing can end after the haystack; anything else may still be beaten.
+                    ok = pos == hay.len
+                }
+                if ok {
+                    sc.choices.truncate(choice_base)
+                    return .Matched
+                }
             },
         }
         if !ok {

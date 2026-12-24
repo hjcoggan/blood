@@ -157,7 +157,8 @@ priv enum PcreOp {
     LoopEnter { slot: u16 },
     /// End of a repetition body: a non-empty iteration loops again; an iteration that consumed
     /// nothing leaves through `exit` (Perl/PCRE2 zero-width repeat semantics) while the body's
-    /// own alternatives stay available for later backtracking.
+    /// own alternatives stay available for later backtracking. `exit` is `PCRE_NO_EXIT` where
+    /// POSIX rules out the empty iteration.
     LoopCheck { slot: u16, exit: u32 },
     AtomSave { slot: u16 },
     AtomCut { slot: u16 },
@@ -205,12 +206,16 @@ pub struct PcreMatcher {
     /// `pcre_first_pos`/`pcre_step` test every byte offset instead.
     priv unicode: bool,
     priv lit_covers_masks: bool,
+    /// `PcreOptions.longest`: `Match` keeps backtracking for a longer end.
+    priv longest: bool = false,
     priv plan: PcrePlan,
 }
 
 /// Reusable VM scratch buffers for zero-allocation repeated `PcreMatcher` searches.
 pub struct PcreScratch {
     priv caps: Vec<Option<u64>>,
+    /// `caps` of the longest match found so far, for `PcreOptions.longest`.
+    priv best: Vec<Option<u64>> = [],
     priv open_caps: Vec<Option<u64>>,
     priv loops: Vec<Option<u64>>,
     priv trail: Vec<PcreTrail>,
@@ -281,6 +286,9 @@ pub struct PcreOptions {
     pub dot_all: bool = false,
     pub crlf: bool = false,
     pub need_captures: bool = true,
+    /// Take the longest match at the leftmost start (POSIX) instead of the first one found. A start
+    /// that spends its budget after it has matched keeps the longest match found so far.
+    pub longest: bool = false,
 }
 
 /// Compile `pattern` with default flags (`case_insensitive = false`, `multi_line = false`, `dot_all = false`).
@@ -309,7 +317,7 @@ pub fn compile_pcre_with(pattern: str, opts: PcreOptions) -> PcreMatcher fails {
     if pcre_node_cost(ast, root, 0) > PCRE_MAX_OPS {
         fail Refused { from: 0, to: p.text.len, why: "pattern exceeds the 32768 instruction budget" }
     }
-    pcre_compile_ast(mut p, u, ast, root, opts.need_captures)?
+    pcre_compile_ast(mut p, u, ast, root, opts.need_captures, opts.longest)?
 }
 
 /// Whether `m` contains a `\K` (`ResetStart`) match-start reset operator.

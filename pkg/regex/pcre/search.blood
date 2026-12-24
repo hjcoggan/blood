@@ -471,9 +471,7 @@ priv fn pcre_search_anchor(m: PcreMatcher, hay: [u8], at: u64, mut sc: PcreScrat
         if pcre_anchor_window(m, hay, k, start_floor) is .Some(win) {
             let p: u64 = win.lo
             while p < win.hi {
-                let out: ExecOutcome = pcre_run_sub_scratch(
-                    m, hay, 0u32, p, p, .None, mut sc, 0,
-                )
+                let out: ExecOutcome = pcre_run_candidate(m, hay, 0u32, p, p, mut sc)
                 match out {
                     .Matched => return true,
                     .BudgetExceeded => {
@@ -524,7 +522,7 @@ priv fn pcre_search_with_budget(m: PcreMatcher, hay: [u8], from: u64, mut sc: Pc
         if pos > 0 || hay.len < m.plan.min_match_bytes { return false }
         if pos < hay.len && !m.plan.start_mask.allows(hay[pos]) { return false }
         if !pcre_pos_masks_ok(m.plan.pos_masks, hay, 0) { return false }
-        let out: ExecOutcome = pcre_run_sub_scratch(m, hay, 0u32, 0, 0, .None, mut sc, 0)
+        let out: ExecOutcome = pcre_run_candidate(m, hay, 0u32, 0, 0, mut sc)
         if out is .BudgetExceeded {
             sc.trail.clear()
             if has_state { pcre_reset_slots(mut sc); }
@@ -537,7 +535,7 @@ priv fn pcre_search_with_budget(m: PcreMatcher, hay: [u8], from: u64, mut sc: Pc
         if pos != from || hay.len - pos < m.plan.min_match_bytes { return false }
         if pos < hay.len && !m.plan.start_mask.allows(hay[pos]) { return false }
         if !pcre_pos_masks_ok(m.plan.pos_masks, hay, pos) { return false }
-        let out: ExecOutcome = pcre_run_sub_scratch(m, hay, 0u32, pos, pos, .None, mut sc, 0)
+        let out: ExecOutcome = pcre_run_candidate(m, hay, 0u32, pos, pos, mut sc)
         if out is .BudgetExceeded {
             sc.trail.clear()
             if has_state { pcre_reset_slots(mut sc); }
@@ -596,9 +594,7 @@ priv fn pcre_search_with_budget(m: PcreMatcher, hay: [u8], from: u64, mut sc: Pc
             }
         }
         if quick_ok {
-            let out: ExecOutcome = pcre_run_sub_scratch(
-                m, hay, skip_pc, pos + skip_b, pos, .None, mut sc, 0,
-            )
+            let out: ExecOutcome = pcre_run_candidate(m, hay, skip_pc, pos + skip_b, pos, mut sc)
             match out {
                 .Matched => return true,
                 .BudgetExceeded => {

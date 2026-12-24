@@ -1173,7 +1173,7 @@ priv const WORD_BOUNDARY_CASES: [(str, str, str); 13] = [
     ("N;s/^foo/bar/mg", "foo\nfoo\n", "bar\nbar\n"),
 ]
 
-priv const ALT_AND_LEFTMOST_CASES: [(SedMode, str, str, str); 45] = [
+priv const ALT_AND_LEFTMOST_CASES: [(SedMode, str, str, str); 52] = [
     (.Ere, "s/(a|ab)/\\1/", "ab\n", "ab\n"), (.Ere, "s/(a|ab)/[&][\\1]/", "ab\n", "[ab][ab]\n"),
     (.Ere, "s/(a|ab)/[&][\\1]/g", "ab a ab\n", "[ab][ab] [a][a] [ab][ab]\n"), (.Ere, "s/(a|ab)/[&][\\1]/2", "ab ab\n", "ab [ab][ab]\n"),
     (.Ere, "s/((a|ab))/[&][\\1][\\2]/", "ab\n", "[ab][ab][ab]\n"), (.Ere, "s/(a|ab|abc)/[&][\\1]/", "abc\n", "[abc][abc]\n"),
@@ -1183,6 +1183,12 @@ priv const ALT_AND_LEFTMOST_CASES: [(SedMode, str, str, str); 45] = [
     (.Bre, "s/\\(a\\|ab\\)/[&][\\1]/", "ab\n", "[ab][ab]\n"), (.Ere, "s/(a|ab)/X/", "ab\n", "X\n"),
     (.Ere, "s/.|.../X/", "abc\n", "X\n"), (.Ere, "s/.|.../X/g", "abcdefg\n", "XXX\n"),
     (.Ere, "s/.|.../X/g", "ab\na\n\nabcd\n", "XX\nX\n\nXX\n"),
+    // Back-references: a greedy first try is not always the longest match.
+    (.Bre, "s/\\(bb*\\)\\1/[&]/", "bbbbb\n", "[bbbb]b\n"), (.Bre, "s/\\(ab*\\)*\\1/[&]/", "ababb\n", "[abab]b\n"),
+    (.Ere, "s/(bb?)\\1+/[&][\\1]/", "bbbbb\n", "[bbbbb][b]\n"), (.Ere, "s/(bb?)\\1+/X/g", "bbbbbabb\n", "XaX\n"),
+    (.Ere, "s/(foo|foofoo)(bar)?\\1?/[&]/", "foofoobar\n", "[foofoobar]\n"),
+    // A group repeats past its minimum only to consume more, never to turn empty for `\\1`.
+    (.Bre, "s/b\\(.\\?\\)\\{1,2\\}\\1/[&]/", "ba\n", "[b]a\n"), (.Ere, "s/b(.?)+\\1/[&]/", "ba\n", "[b]a\n"),
     (.Ere, "s/..|....|./[&]/g", "abcdefg\n", "[abcd][ef][g]\n"), (.Ere, "s/.|.../X/2", "abcdefg\n", "abcXg\n"),
     (.Ere, "s/.|.../X/2g", "abcdefg\n", "abcXX\n"), (.Bre, "s/.\\|.../X/g", "abcdefg\n", "XXX\n"),
     (.Ere, "s/.|.../X/gi", "aBcDeFg\n", "XXX\n"), (.Ere, "s/a.|bcde/[&]/", "abcde\n", "[ab]cde\n"),

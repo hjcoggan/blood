@@ -34,7 +34,12 @@ priv struct PcreCompiler {
     priv loop_slots: u64,
     priv atom_slots: u64,
     priv text_len: u64,
+    priv longest: bool,
 }
+
+/// The `LoopCheck.exit` that refuses an empty iteration. POSIX repeats a group after its required
+/// iterations only to consume more, or the empty iteration would clear the group for `\1`.
+priv const PCRE_NO_EXIT: u32 = std.u32.MAX
 
 priv fn pcre_emit(mut cc: PcreCompiler, op: PcreOp) -> u32 fails { Refused } {
     let idx: u64 = cc.ops.len()
@@ -437,7 +442,7 @@ priv fn pcre_lower_repeat(
         } else {
             .Split { first: body_pc, second: exit_pc }
         }
-    } else if min == 1 && max == std.u64.MAX {
+    } else if min == 1 && max == std.u64.MAX && !cc.longest {
         let lslot: u16 = pcre_alloc_loop(mut cc)?
         let body_pc: u32 = cc.ops.len().to_u32()
         let _ = pcre_emit(mut cc, .LoopEnter { slot: lslot })?
@@ -466,7 +471,7 @@ priv fn pcre_lower_repeat(
             let lc_pc: u32 = pcre_emit(mut cc, .LoopCheck { slot: lslot, exit: 0u32 })?
             let _ = pcre_emit(mut cc, .Jump { to: loop_pc })?
             let exit_pc: u32 = cc.ops.len().to_u32()
-            cc.ops[lc_pc.to_u64()] = .LoopCheck { slot: lslot, exit: exit_pc }
+            cc.ops[lc_pc.to_u64()] = .LoopCheck { slot: lslot, exit: if cc.longest { PCRE_NO_EXIT } else { exit_pc } }
             cc.ops[loop_pc.to_u64()] = if lazy {
                 .Split { first: exit_pc, second: body_pc }
             } else {
@@ -475,10 +480,13 @@ priv fn pcre_lower_repeat(
         } else {
             let extra: u64 = max - min
             let splits: Vec<u32> = Vec.new()
+            let lslot: u16 = if cc.longest { pcre_alloc_loop(mut cc)? } else { 0u16 }
             for _i in 0..extra {
                 let sp: u32 = pcre_emit(mut cc, .Split { first: 0u32, second: 0u32 })?
                 splits.push(sp)
+                if cc.longest { let _ = pcre_emit(mut cc, .LoopEnter { slot: lslot })? }
                 pcre_lower(mut cc, mut p, u, ast, body, .Any, depth)?
+                if cc.longest { let _ = pcre_emit(mut cc, .LoopCheck { slot: lslot, exit: PCRE_NO_EXIT })? }
             }
             let exit_pc: u32 = cc.ops.len().to_u32()
             for i in 0..splits.len() {
@@ -513,7 +521,7 @@ priv fn pcre_parser_raw_bytes(p: Parser) -> bool {
 }
 
 /// Compile parsed AST + deduplicated `Set`s into a `PcreMatcher`.
-priv fn pcre_compile_ast(mut p: Parser, u: Unicode, move ast: PcreAst, root: u64, need_captures: bool) -> PcreMatcher fails { Refused } {
+priv fn pcre_compile_ast(mut p: Parser, u: Unicode, move ast: PcreAst, root: u64, need_captures: bool, longest: bool) -> PcreMatcher fails { Refused } {
     let sets: Vec<PcreSet> = Vec.with_capacity(p.sets.len())
     for i in 0..p.sets.len() {
         sets.push(pcre_build_set(p.sets.get(i)))
@@ -540,6 +548,7 @@ priv fn pcre_compile_ast(mut p: Parser, u: Unicode, move ast: PcreAst, root: u64
         loop_slots: 0,
         atom_slots: 0,
         text_len: p.text.len,
+        longest,
     }
     pcre_lower(mut cc, mut p, u, ast, root, .Any, 0)?
     let _ = pcre_emit(mut cc, .Match)?
@@ -698,6 +707,7 @@ priv fn pcre_compile_ast(mut p: Parser, u: Unicode, move ast: PcreAst, root: u64
         has_start_search: ast.has_start_search,
         has_reset_start: ast.has_reset_start,
         is_linear,
+        longest,
         // A pattern holding any raw `(?-u)` byte tests candidate starts at every byte, never only
         // at UTF-8 scalar boundaries, so a scoped `(?-u:...)` group inside a Unicode pattern can
         // still match bytes that begin inside a scalar.

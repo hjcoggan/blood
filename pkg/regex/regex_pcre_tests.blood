@@ -2537,3 +2537,22 @@ test "PCRE CRLF end-of-text anchors do not split a trailing CRLF pair" {
     assert pcre_span_eq(compile_pcre("\\r$")?.find("foo\r\n"), 3, 4)
     assert pcre_span_eq(compile_pcre("\\r\\Z")?.find("foo\r\n"), 3, 4)
 }
+
+test "pcre longest takes the longest match at the leftmost start, with its captures" {
+    // Pattern, text, and the end of the match and of group 1: longest, then first found.
+    let cases: [(str, str, [u64; 2], [u64; 2])] = [
+        ("(bb?)\\1+", "bbbbb", [5, 1], [4, 2]),
+        ("(foo|foofoo)(bar)?\\1?", "foofoobar", [9, 6], [6, 3]),
+        ("(x|xy)(?=y|$)", "xy", [2, 2], [1, 1]),
+        ("(a|ab)(c|bcd)?", "abcd", [4, 1], [4, 1]),
+    ]
+    for (pat, text, longest, first) in cases {
+        for (opts, want) in [(PcreOptions { longest: true }, longest), (PcreOptions {}, first)] {
+            let m: PcreMatcher = compile_pcre_with(pat, opts)?
+            assert pcre_span_eq(m.find(text), 0, want[0])
+            let .Some(caps) = m.captures_at(text, 0) else { assert false; return }
+            assert pcre_span_eq(caps[0], 0, want[0])
+            assert pcre_span_eq(caps[1], 0, want[1])
+        }
+    }
+}
