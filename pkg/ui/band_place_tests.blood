@@ -1,0 +1,252 @@
+/// `LayerBand.place` merges into the recorded box that grows least once its inline list is full, and
+/// stops at the first box that needs no growth. These tests hold it to a model that always scans the
+/// whole list, and check the fact the early stop rests on: a union is never smaller than its parts.
+namespace ui.engine
+
+/// Area `b` gains by taking in `r`, computed as the encoder does.
+priv fn growth(b: BandBox, r: BandBox) -> f64 {
+    let w = std.num.max<f32>(b.x1, r.x1).to_f64() - std.num.min<f32>(b.x0, r.x0).to_f64()
+    let h = std.num.max<f32>(b.y1, r.y1).to_f64() - std.num.min<f32>(b.y0, r.y0).to_f64()
+    w * h - (b.x1.to_f64() - b.x0.to_f64()) * (b.y1.to_f64() - b.y0.to_f64())
+}
+
+priv fn holds(b: BandBox, r: BandBox) -> bool {
+    b.x0 <= r.x0 && b.y0 <= r.y0 && b.x1 >= r.x1 && b.y1 >= r.y1
+}
+
+priv fn overlaps(b: BandBox, r: BandBox) -> bool {
+    r.x0 < b.x1 && r.x1 > b.x0 && r.y0 < b.y1 && r.y1 > b.y0
+}
+
+priv fn union(b: BandBox, r: BandBox) -> BandBox {
+    BandBox {
+        x0: std.num.min<f32>(b.x0, r.x0)
+        y0: std.num.min<f32>(b.y0, r.y0)
+        x1: std.num.max<f32>(b.x1, r.x1)
+        y1: std.num.max<f32>(b.y1, r.y1)
+        max_rank: if r.max_rank > b.max_rank { r.max_rank } else { b.max_rank }
+    }
+}
+
+/// The lowest index whose growth is smallest, over the whole list.
+priv fn least_growth(boxes: [BandBox; 16], r: BandBox) -> u64 {
+    let best: u64 = 0u64
+    for k in 1u64..16u64 {
+        if growth(boxes[k], r) < growth(boxes[best], r) { best = k }
+    }
+    best
+}
+
+/// `LayerBand.place` without the early stop. `r.max_rank` is the rank being placed.
+priv fn full_scan_place(mut lb: LayerBand, r: BandBox) -> u32 {
+    if !(r.x1 > r.x0 && r.y1 > r.y0) || lb.band >= ui.engine.MAX_DRAW_BAND { return lb.band }
+    let clash = false
+    for k in 0u64..lb.count.to_u64() {
+        if lb.boxes[k].max_rank > r.max_rank && overlaps(lb.boxes[k], r) { clash = true }
+    }
+    if clash {
+        lb.band += 1u32
+        lb.count = 0u32
+        if lb.band >= ui.engine.MAX_DRAW_BAND { return lb.band }
+    }
+    if r.max_rank == 0u8 { return lb.band }
+    if lb.count < 16u32 {
+        lb.boxes[lb.count.to_u64()] = r
+        lb.count += 1u32
+    } else {
+        let k = least_growth(lb.boxes, r)
+        lb.boxes[k] = union(lb.boxes[k], r)
+    }
+    lb.band
+}
+
+priv fn same_box(a: BandBox, b: BandBox) -> bool {
+    a.x0.to_bits() == b.x0.to_bits() && a.y0.to_bits() == b.y0.to_bits()
+        && a.x1.to_bits() == b.x1.to_bits() && a.y1.to_bits() == b.y1.to_bits()
+        && a.max_rank == b.max_rank
+}
+
+/// Every bit of both states, including boxes past `count`.
+priv fn same_state(a: LayerBand, b: LayerBand) -> bool {
+    if a.band != b.band || a.count != b.count { return false }
+    for k in 0u64..16u64 {
+        if !same_box(a.boxes[k], b.boxes[k]) { return false }
+    }
+    true
+}
+
+priv fn put(mut lb: LayerBand, r: BandBox) -> u32 {
+    LayerBand.place(mut lb, r.max_rank, r.x0, r.y0, r.x1, r.y1)
+}
+
+priv fn stroke(x0: f32, y0: f32, x1: f32, y1: f32) -> BandBox {
+    BandBox { x0, y0, x1, y1, max_rank: RANK_STROKE }
+}
+
+/// A full list: `first`, then unit boxes far to the right that no test rectangle touches.
+priv fn full_band(first: Vec<BandBox>) -> LayerBand {
+    let lb = LayerBand { count: 16u32 }
+    for k in 0u64..16u64 {
+        let x = 1000.0 + k.to_f32() * 10.0
+        lb.boxes[k] = if k < first.len() { first[k] } else { stroke(x, 0.0, x + 1.0, 1.0) }
+    }
+    lb
+}
+
+/// Every rectangle whose edges are taken from the ascending `at`.
+priv fn rects(at: Vec<f32>) -> Vec<BandBox> {
+    let spans: Vec<(f32, f32)> = []
+    for i in 0u64..at.len() {
+        for j in (i + 1u64)..at.len() { spans.push((at[i], at[j])) }
+    }
+    let out: Vec<BandBox> = []
+    for (x0, x1) in spans {
+        for (y0, y1) in spans { out.push(stroke(x0, y0, x1, y1)) }
+    }
+    out
+}
+
+test "a full band takes a rectangle into the first of several boxes that already hold it" {
+    let lb = full_band([stroke(0.0, 0.0, 4.0, 4.0), stroke(0.0, 0.0, 100.0, 100.0), stroke(0.0, 0.0, 50.0, 50.0)])
+    let before = lb.boxes
+    assert put(mut lb, stroke(10.0, 10.0, 20.0, 20.0)) == 0u32
+    assert lb.count == 16u32
+    for k in 0u64..16u64 { assert same_box(lb.boxes[k], before[k]) }
+    // Only a higher rank leaves a trace of which box was picked.
+    let icon = BandBox { x0: 10.0, y0: 10.0, x1: 20.0, y1: 20.0, max_rank: RANK_ICON }
+    assert put(mut lb, icon) == 0u32
+    assert lb.boxes[0u64].max_rank == RANK_STROKE
+    assert lb.boxes[1u64].max_rank == RANK_ICON
+    assert lb.boxes[2u64].max_rank == RANK_STROKE
+}
+
+test "a full band prefers a later box that holds the rectangle to an earlier one that would grow" {
+    let lb = full_band([stroke(0.0, 0.0, 10.0, 10.0)])
+    lb.boxes[15u64] = stroke(0.0, 0.0, 12.0, 12.0)
+    assert put(mut lb, BandBox { x0: 9.0, y0: 9.0, x1: 11.0, y1: 11.0, max_rank: RANK_GLYPH }) == 0u32
+    assert same_box(lb.boxes[0u64], stroke(0.0, 0.0, 10.0, 10.0))
+    assert same_box(lb.boxes[15u64], BandBox { x0: 0.0, y0: 0.0, x1: 12.0, y1: 12.0, max_rank: RANK_GLYPH })
+}
+
+test "a full band grows the box that gains least when none holds the rectangle" {
+    let lb = full_band([stroke(0.0, 0.0, 10.0, 10.0), stroke(20.0, 0.0, 30.0, 10.0)])
+    assert put(mut lb, stroke(17.0, 0.0, 19.0, 10.0)) == 0u32
+    assert same_box(lb.boxes[0u64], stroke(0.0, 0.0, 10.0, 10.0))
+    assert same_box(lb.boxes[1u64], stroke(17.0, 0.0, 30.0, 10.0))
+}
+
+test "a box of infinite area in a full band neither wins nor ends the scan" {
+    let inf = std.f32.from_bits(0x7f800000u32)
+    let all = stroke(-inf, -inf, inf, inf)
+    let lb = full_band([stroke(0.0, 0.0, 1.0, 1.0), all, stroke(0.0, 0.0, 9.0, 9.0)])
+    let r = BandBox { x0: 2.0, y0: 2.0, x1: 3.0, y1: 3.0, max_rank: RANK_GLYPH }
+    assert std.f64.is_nan(growth(all, r))
+    assert put(mut lb, r) == 0u32
+    assert same_box(lb.boxes[0u64], stroke(0.0, 0.0, 1.0, 1.0))
+    assert same_box(lb.boxes[1u64], all)
+    assert lb.boxes[2u64].max_rank == RANK_GLYPH
+}
+
+test "a rank raised by a rectangle that needed no growth still advances the band" {
+    let lb = full_band([stroke(0.0, 0.0, 100.0, 100.0)])
+    assert put(mut lb, BandBox { x0: 10.0, y0: 10.0, x1: 20.0, y1: 20.0, max_rank: RANK_GLYPH }) == 0u32
+    assert put(mut lb, BandBox { x0: 50.0, y0: 50.0, x1: 60.0, y1: 60.0, max_rank: RANK_ICON }) == 1u32
+    assert lb.count == 1u32
+}
+
+test "a union is never smaller than the box it grew from, at every scale of finite f32" {
+    let far = std.f32.from_bits(0x7f7fffffu32)
+    let tiny = std.f32.from_bits(1u32)
+    let all = rects([-far, -16777216.0, -0.1, -tiny, 0.0, tiny, 0.1, 0.30000001, 16777216.0, far])
+    let held: u64 = 0u64
+    for b in all {
+        for r in all {
+            let add = growth(b, r)
+            if !(add >= 0.0) { assert add >= 0.0; return }
+            if holds(b, r) {
+                held += 1u64
+                if add != 0.0 { assert add == 0.0; return }
+            }
+        }
+    }
+    assert all.len() == 2025u64
+    assert held > 0u64
+}
+
+/// Whether both agree for every pair of boxes at the head of a full band and every rectangle, over `all`.
+priv fn agree_on_all(all: Vec<BandBox>) -> bool {
+    for a in all {
+        for b in all {
+            let start = full_band([a, b])
+            for r in all {
+                let got = start.clone()
+                let want = start.clone()
+                let probe = BandBox { max_rank: RANK_GLYPH, ..r }
+                if put(mut got, probe) != full_scan_place(mut want, probe) || !same_state(got, want) { return false }
+            }
+        }
+    }
+    true
+}
+
+test "place equals the full scan for every pair of boxes and rectangle on a 4 by 4 grid" {
+    let all = rects([0.0, 1.0, 2.0, 3.0])
+    assert all.len() == 36u64
+    assert agree_on_all(all)
+}
+
+test "place equals the full scan when sides are infinite and growth is not a number" {
+    let inf = std.f32.from_bits(0x7f800000u32)
+    let all = rects([-inf, 0.0, 1.0, inf])
+    let nans: u64 = 0u64
+    for b in all {
+        for r in all { if std.f64.is_nan(growth(b, r)) { nans += 1u64 } }
+    }
+    assert nans > 0u64
+    assert agree_on_all(all)
+}
+
+/// Places the same drawn rectangles in both and compares the whole state after each one.
+priv fn agree(mut t: std.Tape, n: u64, draw: |mut std.Tape| -> BandBox) -> bool {
+    let got = LayerBand {}
+    let want = LayerBand {}
+    for _ in 0u64..n {
+        let r = draw(mut t)
+        if put(mut got, r) != full_scan_place(mut want, r) || !same_state(got, want) { return false }
+    }
+    true
+}
+
+test "place equals the full scan over long runs of mixed ranks" {
+    verify.property(name: "band_place_mixed", seed: 571u64, trials: 400u64, shrink_replays: 256u64) { mut t =>
+        agree(mut t, 96u64) { mut t =>
+            let x = t.pick(64u64).to_f32()
+            let y = t.pick(64u64).to_f32()
+            // A zero side is dropped by both.
+            BandBox { x0: x, y0: y, x1: x + t.pick(12u64).to_f32(), y1: y + t.pick(12u64).to_f32(), max_rank: t.pick(6u64).to_u8() }
+        }
+    }
+}
+
+test "place equals the full scan over long runs of strokes that never advance the band" {
+    verify.property(name: "band_place_strokes", seed: 577u64, trials: 400u64, shrink_replays: 256u64) { mut t =>
+        agree(mut t, 96u64) { mut t =>
+            let x = t.pick(1_000_000u64).to_f32() / 977.0
+            let y = t.pick(1_000_000u64).to_f32() / 977.0
+            let side = 0.01 + t.pick(100_000u64).to_f32() / 983.0
+            stroke(x, y, x + side, y + side)
+        }
+    }
+}
+
+test "place equals the full scan for any bits a coordinate can hold" {
+    verify.property(name: "band_place_bits", seed: 587u64, trials: 400u64, shrink_replays: 256u64) { mut t =>
+        agree(mut t, 64u64) { mut t =>
+            let a = std.f32.from_bits(t.draw<u32>())
+            let b = std.f32.from_bits(t.draw<u32>())
+            let c = std.f32.from_bits(t.draw<u32>())
+            let d = std.f32.from_bits(t.draw<u32>())
+            stroke(std.num.min<f32>(a, b), std.num.min<f32>(c, d), std.num.max<f32>(a, b), std.num.max<f32>(c, d))
+        }
+    }
+}

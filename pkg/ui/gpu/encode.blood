@@ -610,6 +610,8 @@ fn LayerBand.place(mut lb: LayerBand, rank: u8, x0: f32, y0: f32, x1: f32, y1: f
                     best_add = add
                     has_best = true
                 }
+                // `add` is never negative, so the first zero is already the lowest-index minimum.
+                if add <= 0.0 { break }
             }
             let m = lb.boxes[best]
             let mr = if rank > m.max_rank { rank } else { m.max_rank }
