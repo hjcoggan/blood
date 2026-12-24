@@ -552,7 +552,6 @@ priv fn build_enum(mut b: Builder, file_idx: u64, package: str, parent_full: str
     let nvals: u64 = raw.values.len()
     let use_map: bool = nvals > 8u64
     let values: Vec<EnumValue> = Vec.with_capacity<EnumValue>(nvals)
-    let variants: Vec<SeenName> = Vec.new<SeenName>()
     let seen_nums: std.Map<i64, u64> = std.Map.new<i64, u64>()
     let seen_variants: std.Map<str, u64> = std.Map.new<str, u64>()
     for i in 0..nvals {
@@ -589,20 +588,23 @@ priv fn build_enum(mut b: Builder, file_idx: u64, package: str, parent_full: str
         }
         check_enum_value_name(mut b, file_idx, parent_full, rv)
         let vname: str = enum_variant_name(raw.name, rv.name)
-        let prev_var: Option<Span> = if use_map {
+        let prev_var: Option<u64> = if use_map {
             match seen_variants.lookup_str(vname) {
-                .Some(k) => .Some(raw.values[k].span),
+                .Some(k) => .Some(k),
                 .None => { let _ = seen_variants.insert(vname.clone(), i); .None },
             }
         } else {
-            let hit = seen_name_span(variants, vname)
-            if hit is .None { variants.push(SeenName { name: vname.clone(), span: rv.span }) }
+            let hit: Option<u64> = .None
+            for k in 0..i {
+                if values[k].blood_name == vname { hit = .Some(k); break }
+            }
             hit
         }
-        if prev_var is .Some(prev) {
+        // An alias of the same number names the same variant, so there is nothing to tell apart.
+        if prev_var is .Some(k) && !(raw.allow_alias && raw.values[k].number == rv.number) {
             add_related_diag(mut b, .BloodNameCollision, file_idx, rv.span,
                 "enum value '${rv.name}' maps to Blood variant '${vname}', which is already used",
-                file_idx, prev, "earlier variant here")
+                file_idx, raw.values[k].span, "earlier variant here")
         }
         values.push(EnumValue { name: rv.name.clone(), blood_name: vname, number: rv.number.to_i32(), deprecated: rv.deprecated, span: rv.span })
     }

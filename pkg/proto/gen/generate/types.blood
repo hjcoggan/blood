@@ -579,7 +579,13 @@ priv fn emit_enum(mut out: str, schema: Schema, e: Enum) {
             found
         }
         match alias_of {
-            .Some(k) => aliases.push(EnumAlias { name: e.values[i].blood_name.clone(), target: e.values[k].blood_name.clone() }),
+            .Some(k) => {
+                // `MOO = 1; moo = 1;` both become `Moo`: one variant or constant covers them.
+                let name: str = e.values[i].blood_name
+                let known: bool = name == e.values[k].blood_name
+                for a in aliases { if a.name == name { known = true; break } }
+                if !known { aliases.push(EnumAlias { name: name.clone(), target: e.values[k].blood_name.clone() }) }
+            },
             .None => primaries.push(i),
         }
     }
