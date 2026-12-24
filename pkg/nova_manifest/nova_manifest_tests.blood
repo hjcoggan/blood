@@ -1,5 +1,15 @@
 namespace nova_manifest
 
+priv fn manifest_rejected(id: str, text: str) -> bool fails { std.json.Bad } {
+    let raw: std.json.Value = std.json.decode<std.json.Value>(text)?
+    try {
+        let _manifest: Manifest = parse_manifest(id, raw, .None)?
+        false
+    } catch {
+        ManifestFault.InvalidId | ManifestFault.NotObject | ManifestFault.InvalidTitle | ManifestFault.InvalidRuntime | ManifestFault.InvalidInput | ManifestFault.MissingCommand | ManifestFault.InvalidCommand | ManifestFault.InvalidWorkingDirectory | ManifestFault.InvalidEnvironment | ManifestFault.InvalidAsset => true,
+    }
+}
+
 test "game IDs and scope names follow nova launcher contract" {
     for id in ["vt3", "Game-1", "a.b_c", "0x"] { assert valid_game_id(id) }
     for id in ["", "../bad", "-start", "a/b", "é"] { assert !valid_game_id(id) }
@@ -64,6 +74,43 @@ test "command JSON forms normalize to argv and require an executable" {
         CommandFault.NotStringOrStringArray => true,
         CommandFault.ArrayItemNotString | CommandFault.MissingExecutable | Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => false,
     }
+}
+
+test "manifest parsing applies defaults and returns unresolved fields" {
+    let minimal: std.json.Value = std.json.decode<std.json.Value>("{\"command\":[\"bin/demo\"]}")?
+    let base: Manifest = parse_manifest("demo", minimal, .None)?
+    assert base.id == "demo"
+    assert base.title == "demo"
+    assert base.runtime is Runtime.Native
+    assert base.input is InputMode.Native
+    assert base.command == ["bin/demo"]
+    assert base.working_directory is .None
+    assert base.environment.is_empty()
+    assert base.icon is .None && base.background is .None && base.button_guide is .None
+
+    let full: std.json.Value = std.json.decode<std.json.Value>("{\"title\":\" Demo Game \",\"runtime\":\"waydroid\",\"input\":\"xbox360\",\"command\":\"com.demo/app --fullscreen\",\"workingDirectory\":\" ./app \",\"environment\":{\"ASSET\":\"~/Games/demo\"},\"icon\":\" icon.png \",\"background\":\"bg.png\",\"buttonGuide\":{\"A\":\"Confirm\"}}")?
+    let parsed: Manifest = parse_manifest("demo", full, .Some("/home/player"))?
+    assert parsed.title == "Demo Game"
+    assert parsed.runtime is Runtime.Android && parsed.input is InputMode.Xbox360
+    assert parsed.command == ["com.demo/app", "--fullscreen"]
+    assert parsed.working_directory == .Some("./app")
+    assert parsed.environment.get("ASSET")? == "/home/player/Games/demo"
+    assert parsed.icon == .Some("icon.png") && parsed.background == .Some("bg.png")
+    assert parsed.button_guide is .Some(std.json.Value.Object { .. })
+}
+
+test "manifest parsing rejects malformed fields before callers resolve paths" {
+    for (id, text) in [
+        ("../demo", "{\"command\":\"demo\"}"),
+        ("demo", "[]"),
+        ("demo", "{}"),
+        ("demo", "{\"title\":\" \" ,\"command\":\"demo\"}"),
+        ("demo", "{\"runtime\":\"other\",\"command\":\"demo\"}"),
+        ("demo", "{\"input\":\"other\",\"command\":\"demo\"}"),
+        ("demo", "{\"workingDirectory\":\" \" ,\"command\":\"demo\"}"),
+        ("demo", "{\"environment\":[],\"command\":\"demo\"}"),
+        ("demo", "{\"icon\":null,\"command\":\"demo\"}"),
+    ] { assert manifest_rejected(id, text)? }
 }
 
 test "environment normalization coerces scalars, skips null, and expands home" {

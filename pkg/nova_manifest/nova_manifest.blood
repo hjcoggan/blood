@@ -20,6 +20,24 @@ pub enum EnvironmentFault { NotObject, InvalidKey, InvalidValue }
 @derive(Copy, Eq)
 pub enum CommandFault { NotStringOrStringArray, ArrayItemNotString, MissingExecutable }
 
+@derive(Copy, Eq)
+pub enum ManifestFault { InvalidId, NotObject, InvalidTitle, InvalidRuntime, InvalidInput, MissingCommand, InvalidCommand, InvalidWorkingDirectory, InvalidEnvironment, InvalidAsset }
+
+/// Pure, unresolved fields of one game manifest. Path existence and launch decisions stay in the
+/// caller because they depend on the game directory, filesystem and runtime environment.
+pub struct Manifest {
+    pub id: str,
+    pub title: str,
+    pub runtime: Runtime,
+    pub input: InputMode,
+    pub command: Vec<str>,
+    pub working_directory: Option<str>,
+    pub environment: std.OrderedMap<str, str>,
+    pub icon: Option<str>,
+    pub background: Option<str>,
+    pub button_guide: Option<std.json.Value>,
+}
+
 priv fn normalize_number(text: str) -> str fails { EnvironmentFault } {
     let raw: std.json.Value = .Number { value: std.json.Number { text: text.clone() } }
     if text == "-0" { return std.json.encode<f64>(-0.0) }
@@ -150,6 +168,66 @@ pub fn parse_command(raw: std.json.Value) -> Vec<str> fails { Fault, CommandFaul
     }
     if parts.len() == 0u64 || std.text.trim(parts[0]).len() == 0u64 { fail CommandFault.MissingExecutable }
     parts
+}
+
+/// Parse the filesystem-independent portion of `game.json`. Missing fields use nova-nix defaults;
+/// path lookup, asset existence and relative path resolution remain with the caller.
+pub fn parse_manifest(id: str, raw: std.json.Value, home: Option<str>) -> Manifest fails { ManifestFault } {
+    if !valid_game_id(id) { fail ManifestFault.InvalidId }
+    let fields: std.json.Value = match raw {
+        .Object { .. } => raw,
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => fail ManifestFault.NotObject,
+    }
+    let title: str = match fields.get_view("title") {
+        .Some(.Str { value }) if std.text.trim(value).len() != 0u64 => std.text.trim(value),
+        .None => id.clone(),
+        .Some(_) => fail ManifestFault.InvalidTitle,
+    }
+    let runtime: Runtime = match fields.get_view("runtime") {
+        .None => Runtime.Native,
+        .Some(.Str { value }) => try { Runtime.parse(value)? } catch { Fault.UnknownRuntime => fail ManifestFault.InvalidRuntime, _ => fail ManifestFault.InvalidRuntime },
+        .Some(_) => fail ManifestFault.InvalidRuntime,
+    }
+    let input: InputMode = match fields.get_view("input") {
+        .None | .Some(.Null) => InputMode.Native,
+        .Some(.Str { value }) => try { InputMode.parse(value)? } catch { Fault.UnknownInput => fail ManifestFault.InvalidInput, _ => fail ManifestFault.InvalidInput },
+        .Some(_) => fail ManifestFault.InvalidInput,
+    }
+    let working_directory: Option<str> = match fields.get_view("workingDirectory") {
+        .None => .None,
+        .Some(.Str { value }) if std.text.trim(value).len() != 0u64 => .Some(std.text.trim(value)),
+        .Some(_) => fail ManifestFault.InvalidWorkingDirectory,
+    }
+    let command_value: std.json.Value = match fields.get_view("command") {
+        .Some(value) => value.to_owned(),
+        .None => fail ManifestFault.MissingCommand,
+    }
+    let command: Vec<str> = try { parse_command(command_value)? } catch {
+        Fault.UnknownRuntime | Fault.UnknownInput | Fault.UnclosedSingleQuote | Fault.UnclosedDoubleQuote | Fault.TrailingEscape => fail ManifestFault.InvalidCommand,
+        CommandFault.NotStringOrStringArray | CommandFault.ArrayItemNotString | CommandFault.MissingExecutable => fail ManifestFault.InvalidCommand,
+    }
+    let env_value: std.json.Value = match fields.get_view("environment") {
+        .Some(value) => value.to_owned(),
+        .None => std.json.Value.Null,
+    }
+    let environment: std.OrderedMap<str, str> = try { normalize_environment(env_value, home)? } catch {
+        EnvironmentFault.NotObject | EnvironmentFault.InvalidKey | EnvironmentFault.InvalidValue => fail ManifestFault.InvalidEnvironment,
+    }
+    let icon: Option<str> = parse_asset_field(fields.get_view("icon"))?
+    let background: Option<str> = parse_asset_field(fields.get_view("background"))?
+    let button_guide: Option<std.json.Value> = match fields.get_view("buttonGuide") {
+        .Some(value) => .Some(value.to_owned()),
+        .None => .None,
+    }
+    Manifest { id: id.clone(), title, runtime, input, command, working_directory, environment, icon, background, button_guide }
+}
+
+priv fn parse_asset_field(raw: Option<view std.json.Value>) -> Option<str> fails { ManifestFault } {
+    match raw {
+        .None => .None,
+        .Some(.Str { value }) if std.text.trim(value).len() != 0u64 => .Some(std.text.trim(value)),
+        .Some(_) => fail ManifestFault.InvalidAsset,
+    }
 }
 
 /// Split a manifest command string into argv without invoking a shell or expanding variables.
