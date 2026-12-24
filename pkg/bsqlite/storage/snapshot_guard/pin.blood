@@ -179,7 +179,7 @@ priv fn guard_main_alone(raw: i32) -> bool needs { std.sys.Fs } fails { Error } 
 /// only when its subsequent namespace check still finds the name absent.
 priv fn guard_create_shm(name: str, strict: bool) -> Option<(FileRef, bool)> needs { std.sys.Fs } fails { Error } {
     match move (try std.sys.Fs.open(name, .CreateNew)) {
-        .Ok(fd) => return .Some((finish_claimed_file(name, move fd, true, .Single)?, true)),
+        .Ok(fd) => return .Some((finish_claimed_file(name, move fd, false, .Single)?, true)),
         .Err(e) => {
             if !(e.kind is .Exists) {
                 if !strict { return .None }
