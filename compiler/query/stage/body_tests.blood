@@ -57,13 +57,11 @@ test "body_finish preserves EmbeddedBody when plan_env has erased shells" {
     )
     assert pub_outs.len() == 3u64
 
-    let (fence, probe) = spine_probe()
-    let r = WaveRecorder { at: fence.head, product: probe.product }
-    let outs = body_finish(
-        mut r, id, def_hash, cfg.clone(), slot_lineages.clone(), slot_hashes.clone(),
+    let .Ok(outs) = body_finish(
+        id, def_hash, cfg.clone(), slot_lineages.clone(), slot_hashes.clone(),
         .Some(move embedded), BodyShape { is_template: false, has_closures: false, has_contract_bounds: false },
         move checked, sb_shelled_env(),
-    )?
+    ) else { fail blood_core.ReadFault.Inconsistent }
 
     assert outs.len() == 3u64
     assert outs[0].facet == .ControlFlowLoan
@@ -108,13 +106,11 @@ test "body_finish omits EmbeddedBody when embedded is None and plan_env has eras
     )
     assert pub_outs.len() == 2u64
 
-    let (fence, probe) = spine_probe()
-    let r = WaveRecorder { at: fence.head, product: probe.product }
-    let outs = body_finish(
-        mut r, id, def_hash, cfg.clone(), [], [],
+    let .Ok(outs) = body_finish(
+        id, def_hash, cfg.clone(), [], [],
         .None, BodyShape { is_template: false, has_closures: false, has_contract_bounds: false },
         move checked, sb_shelled_env(),
-    )?
+    ) else { fail blood_core.ReadFault.Inconsistent }
 
     assert outs.len() == 2u64
     assert outs[0].facet == .ControlFlowLoan

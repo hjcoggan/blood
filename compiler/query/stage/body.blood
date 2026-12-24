@@ -765,11 +765,14 @@ priv fn body_attempt_mode<R: blood_core.Reads + FrontReads>(mut ctx: R, product:
     let cfg = move row.cfg
     match move judged {
         .Ok(checked) => {
+            body_mask_host_reach(mut ctx, id, mut checked.facts.sig)?
             if !check_caps {
-                body_mask_host_reach(mut ctx, id, mut checked.facts.sig)?
                 body_publish_summary(BodyFactsSig { sig: Option.Some { value: checked.facts.sig } }, move embedded)
             } else {
-                body_finish(mut ctx, id, def_hash, move cfg, move slot_lineages, move slot_hashes, move embedded, shape, move checked, row.env)?
+                match body_finish(id, def_hash, move cfg, move slot_lineages, move slot_hashes, move embedded, shape, move checked, row.env) {
+                    .Ok(outputs) => move outputs
+                    .Err(fault) => body_refuse(mut ctx, id, fault)?
+                }
             }
         }
         .Err(error) => {
@@ -789,17 +792,20 @@ priv fn body_attempt_mode<R: blood_core.Reads + FrontReads>(mut ctx: R, product:
     }
 }
 
-priv fn body_finish<R: blood_core.Reads + FrontReads>(mut ctx: R, id: blood_core.DefId, def_hash: blood.Hash, move cfg: blood.cfg.Cfg, move slot_lineages: Vec<Option<blood.ingest.Lineage>>, move slot_hashes: Vec<blood.Hash>, move embedded: Option<EmbeddedBody>, shape: BodyShape, move checked: blood.own.CheckedBody, plan_env: blood.Sigs) -> Vec<blood_core.Output> from {} fails { blood_core.ReadFault } {
+/// Publish one checked body, or hand back the fault of one that does not lower. This reads nothing: a
+/// grouped member finishes after its recorder gave back its memo, so a read here would have no answer
+/// and make the whole ring iterate. `checked` arrives with its `host_reach` masked (by the caller for a
+/// direct solve, by `SccMemberInput.host_reach_masked` for a grouped one), and the caller labels a fault.
+priv fn body_finish(id: blood_core.DefId, def_hash: blood.Hash, move cfg: blood.cfg.Cfg, move slot_lineages: Vec<Option<blood.ingest.Lineage>>, move slot_hashes: Vec<blood.Hash>, move embedded: Option<EmbeddedBody>, shape: BodyShape, move checked: blood.own.CheckedBody, plan_env: blood.Sigs) -> std.Result<Vec<blood_core.Output>, ConductFault> {
     let lin = as_lineage(id)
     let BodyShape { is_template, has_closures, has_contract_bounds } = shape
     let root = body_root_site(cfg)
-    body_mask_host_reach(mut ctx, id, mut checked.facts.sig)?
     // An open body has no single plan to lower here: its arguments are not closed, so this
     // stage seals the checked graph and the signature of the facts it proved, and the stage
     // that specializes the body proves and plans its unit per closed argument list.
     if is_template {
         let facts_sig = BodyFactsSig { sig: Option.Some { value: checked.facts.sig } }
-        return body_publish(lin, def_hash, .Template { cfg, slot_lineages, has_contract_bounds }, move facts_sig, move embedded)
+        return .Ok(body_publish(lin, def_hash, .Template { cfg, slot_lineages, has_contract_bounds }, move facts_sig, move embedded))
     }
     // plan_unit translates layouts, even for an identity function. An erased
     // row is *not* a zero-field layout. Keep the checked CFG and loan proof;
@@ -807,7 +813,7 @@ priv fn body_finish<R: blood_core.Reads + FrontReads>(mut ctx: R, id: blood_core
     if plan_env.shells.len() != 0 {
         let loan = blood_core.packed(BodyFactsSig { sig: Option.Some { value: checked.facts.sig } })
         let unit = AccessUnit.Value(ValueBody { lin, def_hash, cfg, slot_lineages, slot_hashes })
-        return body_publish_access(move loan, move unit, move embedded)
+        return .Ok(body_publish_access(move loan, move unit, move embedded))
     }
     let keep_cfg = has_closures || blood.own.cfg_has_elided_nonplain_layer_state(cfg, plan_env)
     let kept = body_unit_cfg(move cfg, keep_cfg)
@@ -815,8 +821,8 @@ priv fn body_finish<R: blood_core.Reads + FrontReads>(mut ctx: R, id: blood_core
         .Ok(planned) => {
             let blood.link.PlanUnitResult { unit, .. } = move planned
             let facts_sig = BodyFactsSig { sig: Option.Some { value: checked.facts.sig } }
-            body_publish(lin, def_hash, BodyMemberKind.Concrete { cfg: kept, slot_lineages, unit }, move facts_sig, move embedded)
+            .Ok(body_publish(lin, def_hash, BodyMemberKind.Concrete { cfg: kept, slot_lineages, unit }, move facts_sig, move embedded))
         }
-        .Err(error) => body_refuse(mut ctx, id, error)?
+        .Err(error) => .Err(error)
     }
 }
